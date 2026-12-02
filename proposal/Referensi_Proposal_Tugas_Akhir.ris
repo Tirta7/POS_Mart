@@ -1,22 +1,3 @@
-TY  - BOOK
-AU  - Aggarwal, Charu C.
-TI  - Data Mining: The Textbook
-PB  - Springer
-PY  - 2015
-DO  - 10.1007/978-3-319-14142-8
-SN  - 978-3-319-14141-1
-ER  - 
-
-TY  - CONF
-AU  - Agrawal, Rakesh
-AU  - Srikant, Ramakrishnan
-TI  - Fast algorithms for mining association rules
-T2  - Proceedings of the 20th International Conference on Very Large Data Bases (VLDB)
-PY  - 1994
-SP  - 487
-EP  - 499
-ER  - 
-
 TY  - JOUR
 AU  - Ashari, I. A.
 AU  - Wirasto, A.
@@ -48,9 +29,9 @@ SN  - 2622-2728
 ER  - 
 
 TY  - JOUR
-AU  - Fijriani, M.
-AU  - Hayati, U.
-AU  - Dwilestari, G.
+AU  - Fijriani, Mia
+AU  - Hayati, Umi
+AU  - Dwilestari, Gifthera
 AU  - Rinaldi, A. R.
 AU  - Faturrohman, F.
 TI  - Implementasi market basket analysis pada toko retail menggunakan algoritma apriori
@@ -62,6 +43,31 @@ SP  - 29
 EP  - 34
 DO  - 10.32485/kopertip.v7i1.252
 SN  - 2549-8525
+ER  - 
+
+TY  - BOOK
+AU  - Han, Jiawei
+AU  - Pei, Jian
+AU  - Tong, Hanghang
+TI  - Data Mining: Concepts and Techniques
+ET  - 4th
+PB  - Morgan Kaufmann
+PY  - 2022
+DO  - 10.1016/C2013-0-18660-6
+SN  - 978-0-12-811761-3
+ER  - 
+
+TY  - JOUR
+AU  - Joseph, V. Roshan
+TI  - Optimal ratio for data splitting
+T2  - Statistical Analysis and Data Mining: The ASA Data Science Journal
+PY  - 2022
+VL  - 15
+IS  - 4
+SP  - 531
+EP  - 538
+DO  - 10.1002/sam.11583
+SN  - 1932-1872
 ER  - 
 
 TY  - JOUR
@@ -80,6 +86,21 @@ SN  - 2614-5278
 ER  - 
 
 TY  - JOUR
+AU  - Pinheiro, Carlos
+AU  - Guerreiro, Sergio
+AU  - Mamede, Henrique S.
+TI  - A survey on association rule mining for enterprise architecture model discovery
+T2  - Business & Information Systems Engineering
+PY  - 2024
+VL  - 66
+IS  - 6
+SP  - 777
+EP  - 798
+DO  - 10.1007/s12599-023-00844-5
+SN  - 1867-0202
+ER  - 
+
+TY  - JOUR
 AU  - Santoso, M. H.
 TI  - Application of association rule method using apriori algorithm to find sales patterns case study of Indomaret Tanjung Anom
 T2  - Brilliance: Research of Artificial Intelligence
@@ -90,6 +111,19 @@ SP  - 54
 EP  - 66
 DO  - 10.47709/brilliance.v1i2.1228
 SN  - 2808-7968
+ER  - 
+
+TY  - JOUR
+AU  - Sivakumar, M.
+AU  - Parthasarathy, S.
+AU  - Padmapriya, T.
+TI  - Trade-off between training and testing ratio in machine learning for medical image processing
+T2  - PeerJ Computer Science
+PY  - 2024
+VL  - 10
+SP  - e2245
+DO  - 10.7717/peerj-cs.2245
+SN  - 2376-5992
 ER  - 
 
 TY  - JOUR
@@ -107,20 +141,6 @@ SN  - 2622-2728
 ER  - 
 
 TY  - JOUR
-AU  - Telikani, Akbar
-AU  - Gandomi, Amir H.
-AU  - Shahbahrami, Asadollah
-TI  - A survey of evolutionary computation for association rule mining
-T2  - Information Sciences
-PY  - 2020
-VL  - 524
-SP  - 318
-EP  - 352
-DO  - 10.1016/j.ins.2020.02.073
-SN  - 0020-0255
-ER  - 
-
-TY  - JOUR
 AU  - Wahyudi, R. N.
 AU  - Herwindiati, D. E.
 AU  - Hendryli, J.
@@ -133,30 +153,4 @@ SP  - 105
 EP  - 112
 DO  - 10.24912/jiksi.v11i1.24077
 SN  - 2355-7613
-ER  - 
-
-TY  - RPRT
-AU  - Gholamy, A.
-AU  - Kreinovich, V.
-AU  - Kosheleva, O.
-TI  - Why 70/30 or 80/20 relation between training and testing sets: A pedagogical explanation
-T2  - Departmental Technical Reports (CS)
-PY  - 2018
-VL  - 1209
-SP  - 1
-EP  - 6
-PB  - University of Texas at El Paso
-ER  - 
-
-TY  - JOUR
-AU  - Joseph, V. Roshan
-TI  - Optimal ratio for data splitting
-T2  - Statistical Analysis and Data Mining: The ASA Data Science Journal
-PY  - 2022
-VL  - 15
-IS  - 4
-SP  - 531
-EP  - 538
-DO  - 10.1002/sam.11583
-SN  - 1932-1872
 ER  - 
