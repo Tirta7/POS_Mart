@@ -1,9 +1,8 @@
 TY  - BOOK
 AU  - Aggarwal, Charu C.
 TI  - Data Mining: The Textbook
-ET  - 2nd
 PB  - Springer
-PY  - 2020
+PY  - 2015
 DO  - 10.1007/978-3-319-14142-8
 SN  - 978-3-319-14141-1
 ER  - 
@@ -78,20 +77,6 @@ SP  - 1362
 EP  - 1371
 DO  - 10.30865/mib.v7i3.6304
 SN  - 2614-5278
-ER  - 
-
-TY  - JOUR
-AU  - Rizaldi, Deni
-AU  - Adnan, Arisman
-TI  - Market basket analysis menggunakan algoritma apriori: Kasus transaksi 212 Mart Soebrantas Pekanbaru
-T2  - Jurnal Statistika dan Aplikasinya
-PY  - 2021
-VL  - 5
-IS  - 1
-SP  - 1
-EP  - 10
-DO  - 10.21009/JSA.05103
-SN  - 2620-8369
 ER  - 
 
 TY  - JOUR
