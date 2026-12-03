@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Panduan Interaktif Apriori & 10 Jebakan Sempro — Tirta Aditya</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --surface-2: #f1f5f9;
+    --text: #0f172a;
+    --muted: #475569;
+    --border: #e2e8f0;
+    --primary: #b91c1c;
+    --primary-soft: #fef2f2;
+    --blue: #2563eb;
+    --blue-soft: #eff6ff;
+    --green: #16a34a;
+    --green-soft: #f0fdf4;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --red: #dc2626;
+    --red-soft: #fef2f2;
+    --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+  }
+  body.dark {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-2: #1e293b;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --border: #334155;
+    --primary: #ef4444;
+    --primary-soft: rgba(239, 68, 68, 0.14);
+    --blue: #60a5fa;
+    --blue-soft: rgba(96, 165, 250, 0.14);
+    --green: #4ade80;
+    --green-soft: rgba(74, 222, 128, 0.14);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.14);
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.15);
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    font-size: 15px;
+    transition: background 0.2s, color 0.2s;
+  }
+  /* Sticky Top Nav */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1080px; margin: 0 auto; padding: 12px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .brand { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .nav-links a, .btn {
+    text-decoration: none; color: var(--text); font-size: 13px; font-weight: 600;
+    padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); cursor: pointer; transition: 0.15s;
+  }
+  .nav-links a:hover, .btn:hover { border-color: var(--primary); color: var(--primary); }
+  .btn-primary {
+    background: var(--primary); color: #fff !important; border-color: var(--primary);
+  }
+  .btn-primary:hover { opacity: 0.9; color: #fff !important; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 60px; }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 58%, #881337 100%);
+    color: #fff; border-radius: 18px; padding: 32px 28px; margin-bottom: 28px;
+    box-shadow: var(--shadow);
+  }
+  .hero-badge {
+    display: inline-block; background: rgba(239, 68, 68, 0.25); border: 1px solid rgba(248, 113, 113, 0.5);
+    color: #fecaca; font-size: 12px; font-weight: 700; letter-spacing: 0.6px;
+    text-transform: uppercase; padding: 4px 12px; border-radius: 999px; margin-bottom: 12px;
+  }
+  .hero h1 { margin: 0 0 10px; font-size: 26px; line-height: 1.25; }
+  .hero p { margin: 0 0 16px; color: #cbd5e1; max-width: 780px; }
+  .hero-meta { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: #e2e8f0; border-top: 1px solid rgba(255,255,255,0.16); padding-top: 12px; }
+
+  /* Section Cards */
+  .section {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 24px; margin-bottom: 24px; box-shadow: var(--shadow);
+  }
+  .sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .sec-tag {
+    display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.6px; color: var(--primary); background: var(--primary-soft);
+    padding: 3px 10px; border-radius: 999px; margin-bottom: 4px;
+  }
+  .sec-title { margin: 0; font-size: 20px; line-height: 1.3; }
+  .lead { color: var(--muted); margin: 0 0 18px; }
+
+  /* Analogy Grid */
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+  .card-soft {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+  }
+  .card-soft h3 { margin: 0 0 6px; font-size: 15px; }
+  .card-soft p { margin: 0; font-size: 14px; color: var(--muted); }
+
+  /* Pipeline Steps */
+  .steps-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+  @media (max-width: 800px) { .steps-grid { grid-template-columns: 1fr 1fr; } }
+  .step-btn {
+    text-align: left; background: var(--surface-2); border: 2px solid var(--border);
+    border-radius: 12px; padding: 12px; cursor: pointer; transition: 0.2s; color: var(--text);
+  }
+  .step-btn.active {
+    border-color: var(--primary); background: var(--primary-soft);
+    transform: translateY(-2px); box-shadow: 0 6px 14px rgba(185, 28, 28, 0.14);
+  }
+  .step-num { font-family: monospace; font-weight: 800; color: var(--primary); font-size: 13px; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); opacity: 0.25; }
+  .step-btn.active .pulse { opacity: 1; animation: ping 1.2s infinite; }
+  @keyframes ping { 0%,100% { transform: scale(1); } 50% { transform: scale(1.45); } }
+  .step-name { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
+  .step-mini { font-size: 12px; color: var(--muted); }
+  .step-stage {
+    border: 1px solid var(--border); background: var(--surface-2);
+    border-radius: 12px; padding: 18px;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip {
+    font-family: monospace; font-size: 12px; padding: 4px 10px;
+    border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); font-weight: 600;
+  }
+
+  /* Lift Simulator */
+  .slider-box {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+  }
+  .slider-head { display: flex; justify-content: space-between; font-weight: 700; font-size: 14px; margin-bottom: 8px; }
+  input[type="range"] { width: 100%; accent-color: var(--primary); cursor: pointer; }
+  .meter-track { height: 14px; border-radius: 999px; background: var(--border); overflow: hidden; margin: 12px 0; }
+  .meter-fill { height: 100%; border-radius: 999px; transition: width 0.2s, background 0.2s; }
+  .verdict-pill { display: inline-block; padding: 4px 12px; border-radius: 999px; font-weight: 800; font-size: 13px; }
+
+  /* Timeline */
+  .timeline-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; margin: 14px 0; }
+  @media (max-width: 700px) { .timeline-grid { grid-template-columns: repeat(5, 1fr); } }
+  .t-block {
+    border-radius: 8px; padding: 10px 4px; text-align: center; color: #fff;
+    font-family: monospace; font-weight: 700; font-size: 12px; transition: 0.25s;
+  }
+  .t-train { background: #2563eb; }
+  .t-test { background: #dc2626; }
+  .t-block small { display: block; font-size: 10px; opacity: 0.9; font-weight: 600; margin-top: 2px; }
+
+  /* Out-of-the-Box Q&A */
+  .qa-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+  .search-input {
+    flex: 1; min-width: 220px; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 14px;
+  }
+  .qa-item {
+    border: 1px solid var(--border); border-left: 4px solid var(--primary);
+    border-radius: 12px; padding: 14px 16px; margin-bottom: 12px;
+    background: var(--surface); transition: 0.15s;
+  }
+  .qa-q {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    cursor: pointer; font-weight: 700; font-size: 15px;
+  }
+  .qa-num {
+    background: var(--primary); color: #fff; font-size: 12px; font-family: monospace;
+    padding: 2px 8px; border-radius: 6px; flex-shrink: 0; margin-top: 2px;
+  }
+  .qa-tag {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    background: var(--amber-soft); color: var(--amber); font-weight: 700; flex-shrink: 0;
+  }
+  .qa-body { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+  .qa-body.hidden { display: none; }
+  .why-box {
+    font-size: 13px; color: var(--muted); background: var(--surface-2);
+    padding: 8px 12px; border-radius: 8px; margin-bottom: 10px;
+  }
+  .script-box {
+    background: var(--blue-soft); border-left: 3px solid var(--blue);
+    padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 14px;
+  }
+  .script-label {
+    font-size: 11px; font-weight: 800; color: var(--blue); text-transform: uppercase;
+    letter-spacing: 0.5px; display: block; margin-bottom: 4px;
+  }
+
+  /* Print Optimization */
+  @media print {
+    @page { size: A4; margin: 1.4cm; }
+    body { background: #fff !important; color: #0f172a !important; font-size: 10pt; }
+    .topbar, .no-print { display: none !important; }
+    .wrap { max-width: 100%; padding: 0; }
+    .section { box-shadow: none; break-inside: avoid-page; padding: 14px; margin-bottom: 14px; }
+    .qa-item { break-inside: avoid; page-break-inside: avoid; padding: 10px 12px; margin-bottom: 8px; }
+    .qa-body.hidden { display: block !important; }
+    .hero { padding: 18px 20px; margin-bottom: 14px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .t-block, .qa-num, .sec-tag, .script-box, .why-box, .meter-fill, .verdict-pill {
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar no-print">
+  <div class="topbar-inner">
+    <div class="brand"><span class="brand-dot"></span> Panduan Sempro — Velco Pro Shop POS</div>
+    <nav class="nav-links">
+      <a href="#sec-apriori">1. Bahasa Bayi Apriori</a>
+      <a href="#sec-lift">2. Simulator Lift &gt; 1</a>
+      <a href="#sec-split">3. Split Kronologis 80:20</a>
+      <a href="#sec-ootb">4. 10 Jebakan Penguji</a>
+      <button class="btn" onclick="toggleTheme()" id="theme-btn">🌙 Mode Gelap</button>
+      <button class="btn btn-primary" onclick="window.print()">🖨️ Cetak / Simpan PDF</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-badge">Website Belajar Interaktif • Siap Sidang Sempro TA1</div>
+    <h1>Paham Total Apriori, Split Kronologis 80:20, Lift &gt; 1 &amp; 10 Pertanyaan Out-of-the-Box Penguji</h1>
+    <p>Dirancang khusus memakai <b>bahasa bayi + animasi interaktif + simulasi langsung</b> agar kamu tidak sekadar hafal teks proposal, tapi benar-benar menguasai logika dasarnya untuk menjawab pertanyaan penguji dari sudut mana pun.</p>
+    <div class="hero-meta">
+      <span><b>Mahasiswa:</b> Tirta Aditya (1203220057)</span>
+      <span><b>Studi Kasus:</b> Sistem POS Web Toko Velco Pro Shop</span>
+      <span><b>Pembimbing I:</b> Alqis Rausanfita, S.Kom., M.Kom.</span>
+    </div>
+  </section>
+
+  <!-- SECTION 1: BAHASA BAYI + ANIMATED PIPELINE -->
+  <section id="sec-apriori" class="section">
+    <div class="sec-head">
+      <div>
+        <span class="sec-tag">Bagian 1 • Landasan Dasar (Bahasa Bayi)</span>
+        <h2 class="sec-title">Apa Itu Asosiasi Apriori &amp; Kenapa Cocok Banget untuk POS Velco Pro Shop?</h2>
+      </div>
+      <button id="play-btn" class="btn btn-primary no-print" onclick="toggleAnim()">▶ Putar Animasi Alur</button>
+    </div>
+
+    <div class="grid-3" style="margin-bottom: 18px;">
+      <div class="card-soft">
+        <h3>1. Data POS = Tumpukan Struk</h3>
+        <p>Di toko fisik Velco Pro Shop, pembeli datang langsung (<i>walk-in</i>), tidak wajib login, dan <b>tidak ada rating bintang 1–5</b>. Yang ada hanyalah daftar barang per nota. Apriori memang dibuat khusus membaca tumpukan struk (<i>Market Basket Analysis</i>).</p>
+      </div>
+      <div class="card-soft">
+        <h3>2. Butuh Barang Pelengkap</h3>
+        <p>Produk biliar sifatnya <b>berpasangan (komplementer)</b>: beli <i>Cue Tip</i> butuh <i>Lem &amp; Chalk</i>; beli <i>Stik</i> butuh <i>Glove &amp; Case</i>. Apriori menemukan pasangan lintas kategori ini — bukan menyarankan barang sejenis (beli stik ditawari stik lagi).</p>
+      </div>
+      <div class="card-soft">
+        <h3>3. Transparan &amp; Serbaguna</h3>
+        <p>Hasil Apriori berupa aturan jelas (<i>Support, Confidence, Lift</i>). Jadi 1 mesin langsung menghasilkan <b>3 manfaat bisnis</b>: kartu saran otomatis di kasir, penyusunan paket <i>bundling</i>, dan penataan rak etalase.</p>
+      </div>
+    </div>
+
+    <p class="lead" style="margin-bottom: 10px;">Klik <b>Putar Animasi Alur</b> atau klik masing-masing langkah untuk melihat perjalanan 1 struk kasir sampai berubah jadi rekomendasi:</p>
+
+    <div class="steps-grid">
+      <button class="step-btn active" id="st-0" onclick="goStep(0)">
+        <div class="step-num"><span>STEP 01</span><span class="pulse"></span></div>
+        <div class="step-name">Struk POS</div>
+        <div class="step-mini">Nota di PostgreSQL</div>
+      </button>
+      <button class="step-btn" id="st-1" onclick="goStep(1)">
+        <div class="step-num"><span>STEP 02</span><span class="pulse"></span></div>
+        <div class="step-name">Bersihkan Data</div>
+        <div class="step-mini">Buang void &amp; 1-item</div>
+      </button>
+      <button class="step-btn" id="st-2" onclick="goStep(2)">
+        <div class="step-num"><span>STEP 03</span><span class="pulse"></span></div>
+        <div class="step-name">Split 80:20</div>
+        <div class="step-mini">Urut waktu lama→baru</div>
+      </button>
+      <button class="step-btn" id="st-3" onclick="goStep(3)">
+        <div class="step-num"><span>STEP 04</span><span class="pulse"></span></div>
+        <div class="step-name">Mesin Apriori</div>
+        <div class="step-mini">Sup, Conf, Lift &gt; 1</div>
+      </button>
+      <button class="step-btn" id="st-4" onclick="goStep(4)">
+        <div class="step-num"><span>STEP 05</span><span class="pulse"></span></div>
+        <div class="step-name">Layar Kasir</div>
+        <div class="step-mini">Muncul kartu saran!</div>
+      </button>
+    </div>
+
+    <div class="step-stage">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+        <strong id="stage-title" style="font-size:16px;"></strong>
+        <span id="stage-tag" class="sec-tag" style="margin:0;"></span>
+      </div>
+      <p id="stage-desc" style="margin:0; font-size:14.5px;"></p>
+      <div id="stage-chips" class="chips"></div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: SUPPORT, CONFIDENCE & LIFT TRAP SIMULATOR -->
+  <section id="sec-lift" class="section">
+    <div class="sec-head">
+      <div>
+        <span class="sec-tag">Bagian 2 • Simulator Interaktif Rumus</span>
+        <h2 class="sec-title">Support, Confidence &amp; Kenapa Wajib Lift Ratio &gt; 1 (Anti Jebakan!)</h2>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-bottom: 18px;">
+      <div class="card-soft">
+        <h3>📊 Support ("Seberapa Sering?")</h3>
+        <p>Dari <b>seluruh struk</b> di toko, berapa % yang berisi A dan B barengan? Fungsinya menyaring kejadian langka (kalau cuma laku bareng 1–2 kali langsung dibuang).</p>
+      </div>
+      <div class="card-soft">
+        <h3>🎯 Confidence ("Seberapa Yakin?")</h3>
+        <p>Dari orang yang <b>sudah pasti beli A</b>, berapa % yang ikut beli B? Misal 80% artinya 8 dari 10 pembeli A juga mengambil B. <i>Ingat: Confidence tidak simetris (A⇒B ≠ B⇒A)!</i></p>
+      </div>
+      <div class="card-soft">
+        <h3>⚖️ Lift Ratio &gt; 1 ("Bukan Kebetulan!")</h3>
+        <p>Mengukur apakah beli A <b>benar-benar menaikkan</b> peluang beli B dibanding rata-rata toko. <b>&gt; 1</b> = korelasi nyata, <b>= 1</b> = kebetulan, <b>&lt; 1</b> = jebakan / saling tolak!</p>
+      </div>
+    </div>
+
+    <p class="lead no-print">Coba geser 2 slider ini! Mulai dari <b>Confidence 80%</b> dan <b>Support Chalk 90%</b> → lihat kenapa Confidence 80% bisa <b>DITOLAK</b>, lalu geser Support Chalk ke kiri (misal 30%)!</p>
+
+    <div class="grid-2" style="margin-bottom: 14px;">
+      <div class="slider-box">
+        <div class="slider-head">
+          <span>Confidence (Beli Stik ⇒ Beli Chalk)</span>
+          <span id="out-conf" style="color:var(--primary); font-family:monospace;">80%</span>
+        </div>
+        <input id="in-conf" type="range" min="25" max="95" value="80" oninput="calcLift()" />
+        <small style="color:var(--muted);">Persentase pembeli Stik yang juga memasukkan Chalk ke keranjang.</small>
+      </div>
+      <div class="slider-box">
+        <div class="slider-head">
+          <span>Support Chalk (Seberapa Laris Chalk di Toko)</span>
+          <span id="out-sup" style="color:var(--amber); font-family:monospace;">90%</span>
+        </div>
+        <input id="in-sup" type="range" min="15" max="95" value="90" oninput="calcLift()" />
+        <small style="color:var(--muted);">Persentase seluruh pelanggan toko yang memang beli Chalk (meski tidak beli Stik).</small>
+      </div>
+    </div>
+
+    <div class="slider-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="font-family:monospace; font-size:15px; font-weight:700;" id="lift-eq">Lift = 0.80 ÷ 0.90 = 0.89x</div>
+        <span id="lift-badge" class="verdict-pill"></span>
+      </div>
+      <div class="meter-track"><div id="lift-meter" class="meter-fill"></div></div>
+      <p id="lift-msg" style="margin:0; font-size:14px;"></p>
+    </div>
+  </section>
+
+  <!-- SECTION 3: CHRONOLOGICAL 80:20 SPLIT -->
+  <section id="sec-split" class="section">
+    <div class="sec-head">
+      <div>
+        <span class="sec-tag">Bagian 3 • Anti Data Leakage</span>
+        <h2 class="sec-title">Kenapa Dibagi Kronologis 80% Latih : 20% Uji (Bukan Diacak)?</h2>
+      </div>
+      <div class="no-print" style="display:flex; gap:6px;">
+        <button id="m-chrono" class="btn btn-primary" onclick="renderSplit('chrono')">✓ Kronologis (Dipakai)</button>
+        <button id="m-rand" class="btn" onclick="renderSplit('rand')">✗ Acak (Bahaya!)</button>
+      </div>
+    </div>
+
+    <p class="lead">Bayangkan <b>Ujian Sekolah</b>: komputer belajar menemukan pola dari <b>80% struk masa lalu</b> (buku latihan), lalu diuji konsistensinya pada <b>20% struk terbaru</b> (soal ujian). Rujukan ilmiah rasio 80:20: <b>Joseph (2022)</b> &amp; <b>Sivakumar et al. (2024)</b>.</p>
+
+    <div class="slider-box">
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--muted); font-family:monospace;">
+        <span>← Transaksi Lama (Awal Periode)</span>
+        <span>Transaksi Terbaru (Masa Depan) →</span>
+      </div>
+      <div id="tl-grid" class="timeline-grid"></div>
+      <div style="display:flex; gap:18px; flex-wrap:wrap; font-size:13px; margin-bottom:10px;">
+        <span><b style="color:#2563eb;">■ Biru:</b> Data Latih 80% (Menambang Aturan)</span>
+        <span><b style="color:#dc2626;">■ Merah:</b> Data Uji 20% (Validasi Stabilitas Aturan)</span>
+      </div>
+      <div id="split-note" style="font-size:14px; padding-top:10px; border-top:1px solid var(--border);"></div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: 10 OUT-OF-THE-BOX KILLER QUESTIONS -->
+  <section id="sec-ootb" class="section">
+    <div class="sec-head">
+      <div>
+        <span class="sec-tag">Bagian 4 • Pertanyaan Jebakan Senior</span>
+        <h2 class="sec-title">10 Pertanyaan "Out-of-the-Box" &amp; Jebakan Killer Dosen Penguji</h2>
+      </div>
+      <button id="quiz-btn" class="btn no-print" onclick="toggleQuizMode()">🎯 Mode Latihan Sidang (Sembunyikan Jawaban)</button>
+    </div>
+
+    <div class="qa-controls no-print">
+      <input id="qa-search" class="search-input" type="text" placeholder="Cari kata kunci pertanyaan (misal: unsupervised, cold-start, profit, 2%, FP-Growth, privasi)..." oninput="filterQA()" />
+    </div>
+
+    <div id="qa-list"></div>
+  </section>
+</main>
+
+<script>
+  const flowSteps = [
+    {
+      title: "01. Struk Belanja Digital di PostgreSQL (Tanpa Rating & Tanpa Login Pembeli)",
+      tag: "Data Mentah POS",
+      desc: "Di Toko Velco Pro Shop, pembeli datang langsung (walk-in) dan kasir mencatat barang ke tabel transactions, transaction_items, dan products. Karena tidak ada rating bintang seperti di e-commerce, bahan baku kita murni keranjang belanja — habitat alami Apriori!",
+      chips: ["Nota #101: Cue Tip + Lem + Chalk", "Nota #102: Stik + Glove + Case", "Nota #103: Chalk saja (1 item)", "Nota #104: VOID (Batal)"]
+    },
+    {
+      title: "02. Cuci Data (Pra-Pemrosesan) Biar Tidak Merusak Pola",
+      tag: "Data Cleaning",
+      desc: "Transaksi batal (VOID) dan transaksi 1 item dibuang karena tidak punya pasangan barang (tidak bisa membentuk aturan A ⇒ B). Varian ukuran/warna (misal Glove S/M/L) digabung ke nama produk induk 'Glove' agar frekuensi tidak pecah kecil (anti-sparsity).",
+      chips: ["✗ Buang VOID", "✗ Buang 1-Item", "✓ Glove S/M/L → Glove", "✓ Keranjang Valid Siap Olah"]
+    },
+    {
+      title: "03. Bagi Kronologis: 80% Masa Lalu (Latih) vs 20% Terbaru (Uji)",
+      tag: "Out-of-Time Validation",
+      desc: "Data diurutkan berdasarkan waktu transaksi. 80% transaksi awal dipakai mencari aturan asosiasi, lalu 20% transaksi terbaru dipakai menguji apakah aturan tersebut benar-benar stabil dan bukan kebetulan sesaat (mencegah data leakage).",
+      chips: ["80% Struk Lama → Cari Aturan", "20% Struk Terbaru → Uji Stabilitas", "Rujukan: Joseph (2022) & Sivakumar (2024)"]
+    },
+    {
+      title: "04. Mesin Apriori (Join & Prune) + Syarat Wajib Lift > 1",
+      tag: "Support • Confidence • Lift",
+      desc: "Apriori menghitung item tunggal populer (L1) lalu menggabungkannya jadi pasangan (L2) sambil memangkas kombinasi jarang (pruning). Aturan lolos wajib memenuhi Min. Support (2%–10%), Min. Confidence (20%–80%), dan Lift > 1, serta dibandingkan kecepatannya dengan FP-Growth.",
+      chips: ["Min. Support: 2%–10%", "Min. Confidence: 20%–80%", "Wajib Lift > 1", "Benchmark: FP-Growth (< 1000 ms)"]
+    },
+    {
+      title: "05. Rekomendasi Instan di Layar Kasir (Jalur Mining & Kasir Terpisah!)",
+      tag: "Real-Time Inference",
+      desc: "Aturan hasil back-office disimpan di server. Saat kasir memindai produk 'Cue Tip', kasir TIDAK menghitung Apriori ulang dari nol — sistem cukup mencocokkan isi keranjang ke aturan tersimpan, lalu memunculkan kartu saran interaktif dalam hitungan milidetik!",
+      chips: ["Scan: Cue Tip", "→ Match Aturan Tersimpan", "→ Saran: Lem & Chalk (Keyakinan 80%)", "→ Opsional, Tidak Paksa Keranjang"]
+    }
+  ];
+
+  let cur = 0, animTimer = null;
+  function goStep(idx) {
+    cur = idx;
+    flowSteps.forEach((_, i) => document.getElementById('st-' + i).classList.toggle('active', i === idx));
+    const s = flowSteps[idx];
+    document.getElementById('stage-title').textContent = s.title;
+    document.getElementById('stage-tag').textContent = s.tag;
+    document.getElementById('stage-desc').textContent = s.desc;
+    document.getElementById('stage-chips').innerHTML = s.chips.map(c => `<span class="chip">${c}</span>`).join('');
+  }
+  function toggleAnim() {
+    const b = document.getElementById('play-btn');
+    if (animTimer) {
+      clearInterval(animTimer); animTimer = null; b.textContent = "▶ Putar Animasi Alur";
+    } else {
+      b.textContent = "⏸ Berhenti";
+      goStep((cur + 1) % flowSteps.length);
+      animTimer = setInterval(() => goStep((cur + 1) % flowSteps.length), 2800);
+    }
+  }
+
+  function calcLift() {
+    const c = Number(document.getElementById('in-conf').value);
+    const s = Number(document.getElementById('in-sup').value);
+    document.getElementById('out-conf').textContent = c + '%';
+    document.getElementById('out-sup').textContent = s + '%';
+    const lift = c / s;
+    const lf = lift.toFixed(2);
+    document.getElementById('lift-eq').textContent = `Lift = ${(c/100).toFixed(2)} ÷ ${(s/100).toFixed(2)} = ${lf}x`;
+    const meter = document.getElementById('lift-meter');
+    const badge = document.getElementById('lift-badge');
+    const msg = document.getElementById('lift-msg');
+    meter.style.width = Math.min(100, Math.max(8, (lift / 3.0) * 100)) + '%';
+
+    if (lift > 1.05) {
+      meter.style.background = 'var(--green)';
+      badge.style.background = 'var(--green-soft)'; badge.style.color = 'var(--green)';
+      badge.textContent = `✓ LOLOS — Korelasi Positif (${lf}x > 1)`;
+      msg.innerHTML = `<b>VALID!</b> Pembeli Stik punya peluang <b>${lf}x lebih besar</b> untuk membeli Chalk dibanding rata-rata pembeli biasa. Layak dijadikan rekomendasi kasir &amp; paket bundling!`;
+    } else if (lift >= 0.95) {
+      meter.style.background = 'var(--amber)';
+      badge.style.background = 'var(--amber-soft)'; badge.style.color = 'var(--amber)';
+      badge.textContent = `⚠ KEBETULAN (Lift ≈ 1)`;
+      msg.innerHTML = `<b>Independen (Kebetulan).</b> Beli Stik maupun tidak, peluang beli Chalk sama saja. Dibuang oleh syarat Lift &gt; 1.`;
+    } else {
+      meter.style.background = 'var(--red)';
+      badge.style.background = 'var(--red-soft)'; badge.style.color = 'var(--red)';
+      badge.textContent = `✗ DITOLAK! Jebakan Confidence (${lf}x < 1)`;
+      msg.innerHTML = `<b>Awas Jebakan!</b> Walau Confidence <b>${c}%</b> terlihat tinggi, ternyata Chalk memang sudah dibeli <b>${s}%</b> semua pengunjung toko! Pembeli Stik justru <i>lebih jarang</i> beli Chalk dari rata-rata. Inilah alasan risetmu wajib pakai <b>Lift &gt; 1</b>!`;
+    }
+  }
+
+  function renderSplit(mode) {
+    const testIdx = mode === 'chrono' ? [8, 9] : [1, 6];
+    const grid = document.getElementById('tl-grid');
+    grid.innerHTML = Array.from({length: 10}, (_, i) => {
+      const isT = testIdx.includes(i);
+      return `<div class="t-block ${isT ? 't-test' : 't-train'}">Bln ${i+1}<small>${isT ? 'UJI' : 'LATIH'}</small></div>`;
+    }).join('');
+    document.getElementById('m-chrono').className = mode === 'chrono' ? 'btn btn-primary' : 'btn';
+    document.getElementById('m-rand').className = mode === 'rand' ? 'btn btn-primary' : 'btn';
+    document.getElementById('split-note').innerHTML = mode === 'chrono'
+      ? `<b>✓ Split Kronologis (80% Lama → 20% Terbaru):</b> Komputer menambang aturan hanya dari <b>Bulan 1–8</b>, lalu divalidasi apakah aturan itu benar-benar masih muncul pada transaksi nyata <b>Bulan 9–10</b>. Persis dunia nyata, <b>bebas Data Leakage!</b>`
+      : `<b>✗ Split Acak (Bahaya Data Leakage!):</b> Transaksi masa depan (Bulan 8–10) ikut melatih aturan untuk "menebak" transaksi masa lalu (Bulan 2). Ibarat <b>ujian sambil mengintip kunci jawaban masa depan</b> — hasilnya bagus semu!`;
+  }
+
+  const ootbQAs = [
+    {
+      num: "OOTB #1", tag: "Paling Killer!",
+      q: "Tunggu dulu! Apriori itu kan Unsupervised Learning (tidak punya label kelas). Kenapa di proposal kamu ada Data Latih 80% & Data Uji 20% kayak Supervised Learning?!",
+      why: "Penguji Data Science senior mengetes apakah kamu tahu beda Unsupervised vs Supervised, bukan asal ikut-ikutan split 80:20.",
+      say: "Betul Pak/Bu, secara kategori Apriori memang unsupervised tanpa label kelas. Namun pada penerapan Market Basket Analysis operasional, pembagian kronologis 80:20 dipakai sebagai out-of-time validation (uji stabilitas aturan) — memastikan pola yang ditemukan dari 80% riwayat lama bukan kebetulan sesaat, melainkan benar-benar masih konsisten muncul pada 20% transaksi terbaru."
+    },
+    {
+      num: "OOTB #2", tag: "Jebakan Rumus",
+      q: "Kalau aturan 'Cue Tip ⇒ Chalk' punya Confidence 80%, apakah otomatis kebalikannya 'Chalk ⇒ Cue Tip' juga 80%?",
+      why: "Penguji mengetes apakah kamu benar-benar paham rumus pembagi Confidence vs sifat simetris Support & Lift.",
+      say: "Tidak Pak/Bu! Confidence bersifat asimetris karena pembaginya berbeda: Confidence(A⇒B) dibagi jumlah transaksi A, sedangkan Confidence(B⇒A) dibagi jumlah transaksi B. Kalau Chalk jauh lebih sering dibeli dari Cue Tip, maka Confidence(Chalk⇒Cue Tip) jauh lebih kecil. Yang simetris (nilainya sama bolak-balik) hanyalah Support dan Lift Ratio."
+    },
+    {
+      num: "OOTB #3", tag: "Dunia Nyata POS",
+      q: "Kalau besok Velco Pro Shop mendatangkan stok produk baru (belum pernah masuk struk sama sekali), apakah Apriori kamu bisa merekomendasikannya?",
+      why: "Penguji ingin melihat apakah kamu jujur memahami kelemahan alami Apriori (item cold-start).",
+      say: "Secara algoritma murni belum bisa Pak/Bu, karena itu keterbatasan alami Apriori yang disebut item cold-start — Apriori butuh riwayat kemunculan pada transaksi. Namun begitu produk baru tersebut mulai terjual dan pemilik toko menjalankan ulang analisis lewat tombol di menu Analitik Apriori, produk otomatis langsung masuk perhitungan tanpa coding ulang."
+    },
+    {
+      num: "OOTB #4", tag: "Sudut Bisnis",
+      q: "Kalau orang beli Meja Biliar Rp20 juta lalu sistem nyaranin Kapur Rp15 ribu, bukannya lebih cuan nyaranin barang mahal? Kenapa Apriori tidak menghitung harga/profit?",
+      why: "Penguji menguji wawasanmu soal batas antara frequency-based mining dan profit/utility-based mining.",
+      say: "Betul Pak/Bu, Apriori standar memang berbasis frekuensi kemunculan (frequency-based), bukan bobot harga atau margin. Untuk memasukkan bobot profit, pengembangannya masuk ke ranah High-Utility Itemset Mining (HUIM). Pada Tugas Akhir ini fokusnya adalah validasi pola frekuensi komplementer terlebih dahulu; pembobotan profit menjadi saran pengembangan lanjutan."
+    },
+    {
+      num: "OOTB #5", tag: "Logika Kasir",
+      q: "Kalau di keranjang kasir sudah ada 3 barang (Stik, Glove, Chalk) dan ada 5 aturan yang cocok bersamaan, sistem mau menampilkan yang mana?",
+      why: "Penguji mengecek apakah alur inferensi kasir benar-benar dipikirkan sampai detail implementasi.",
+      say: "Sesuai Gambar III.3 (alur kanan), sistem mencocokkan isi keranjang dengan antecedent aturan tersimpan, menyaring keluar produk consequent yang sudah ada di keranjang (agar tidak menyarankan barang yang sudah dibeli), lalu mengurutkan sisanya berdasarkan nilai Confidence dan Lift Ratio tertinggi untuk ditampilkan di kartu rekomendasi kasir."
+    },
+    {
+      num: "OOTB #6", tag: "Jebakan Parameter",
+      q: "Di buku teori & Tabel II.6 kamu min. support itu 30%. Kenapa di pengujian Bab III (Tabel III.2) kamu malah pakai 2%–10%? Apa tidak kekecilan?",
+      why: "Penguji mengecek apakah kamu paham perbedaan contoh mainan (10 nota) vs realita data ritel multi-SKU.",
+      say: "Di Tabel II.6 hanya ilustrasi 10 transaksi dengan 5 produk sehingga 30% sama dengan 3 nota. Di toko ritel nyata dengan puluhan hingga ratusan produk, peluang 2 barang spesifik muncul di 30% seluruh nota nyaris nol. Di jurnal rujukan Ashari et al. (2022), min. support efektif pada ritel nyata bahkan 0,3% (0,003). Maka rentang uji 2%–10% jauh lebih realistis untuk data POS nyata."
+    },
+    {
+      num: "OOTB #7", tag: "Kompleksitas",
+      q: "Secara teori kompleksitas Apriori eksponensial O(2^d). Kenapa kamu berani menaruhnya langsung di server web produksi?",
+      why: "Penguji bidang algoritma ingin memastikan aplikasi kasir tidak hang saat transaksi bertambah.",
+      say: "Ada tiga pengaman di rancangan saya Pak/Bu: (1) prinsip pruning Apriori memangkas kandidat tidak frequent sejak awal, (2) varian produk digabung ke produk induk dan rata-rata item per nota toko biliar kecil, serta (3) penambangan dijalankan di jalur back-office terpisah (Gambar III.3), sehingga layar kasir hanya mencocokkan aturan tersimpan tanpa menghitung ulang Apriori."
+    },
+    {
+      num: "OOTB #8", tag: "Paradoks Pembanding",
+      q: "Kalau nanti di TA2 hasil pengujianmu membuktikan FP-Growth 10x lebih cepat daripada Apriori, berarti judul kamu salah metode dong?",
+      why: "Jebakan psikologis agar kamu ragu pada judul sendiri — jawab tenang & objektif secara ilmiah!",
+      say: "Tidak gagal maupun salah Pak/Bu. Tujuan penelitian ini adalah menerapkan Apriori di sistem POS dan mengevaluasi kinerjanya secara objektif terhadap FP-Growth. Jika himpunan aturannya konsisten dan waktu eksekusi Apriori pada skala Velco Pro Shop tetap jauh di bawah batas responsif (< 1000 ms), Apriori tetap sangat layak dipakai karena unggul di transparansi iterasi (L1→Lk) bagi pemilik toko, sekaligus memberi tolok ukur empiris kapan perlu migrasi ke FP-Growth jika data tumbuh masif."
+    },
+    {
+      num: "OOTB #9", tag: "Validitas Sampel",
+      q: "Kalau data transaksinya masih relatif sedikit (misal 150–200 nota), apa tidak berisiko overfitting atau menghasilkan aturan kebetulan?",
+      why: "Penguji statistik ingin melihat mekanisme mitigasi sampel kecil di metodologimu.",
+      say: "Risiko itu saya mitigasi lewat tiga lapis penyaringan Pak/Bu: (1) penggabungan varian ke produk induk agar kepadatan frekuensi terjaga, (2) syarat wajib Lift Ratio > 1 untuk membuang asosiasi kebetulan, serta (3) validasi kronologis 80:20 dan uji variasi parameter (2%–10%) untuk membedakan pola stabil dari noise."
+    },
+    {
+      num: "OOTB #10", tag: "Etika & Privasi",
+      q: "Apakah pengolahan data transaksi pelanggan Toko Velco Pro Shop ini melanggar privasi pelanggan (UU PDP)?",
+      why: "Penguji mengecek kesadaran etika data & keamanan informasi pada penelitian berbasis data nyata.",
+      say: "Tidak Pak/Bu, karena data yang ditarik dari basis data PostgreSQL bersifat anonim — hanya memanfaatkan ID transaksi dan daftar produk induk per nota, tanpa mengambil nama pelanggan, nomor telepon, alamat, maupun identitas pribadi apa pun."
+    }
+  ];
+
+  let quizMode = false;
+  function renderQAs(filterText = "") {
+    const q = filterText.trim().toLowerCase();
+    const list = document.getElementById('qa-list');
+    const filtered = ootbQAs.filter(item =>
+      !q || item.q.toLowerCase().includes(q) || item.say.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q)
+    );
+    list.innerHTML = filtered.map((item, idx) => `
+      <div class="qa-item">
+        <div class="qa-q" onclick="toggleQA(${idx})">
+          <div style="display:flex; gap:10px; align-items:flex-start;">
+            <span class="qa-num">${item.num}</span>
+            <span>${item.q}</span>
+          </div>
+          <span class="qa-tag">${item.tag}</span>
+        </div>
+        <div id="qa-body-${idx}" class="qa-body ${quizMode ? 'hidden' : ''}">
+          <div class="why-box"><b>Kenapa Penguji Nanya Ini?</b> ${item.why}</div>
+          <div class="script-box">
+            <span class="script-label">Jawaban Pamungkas Siap Ucap</span>
+            "${item.say}"
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+  function toggleQA(idx) {
+    document.getElementById('qa-body-' + idx).classList.toggle('hidden');
+  }
+  function toggleQuizMode() {
+    quizMode = !quizMode;
+    document.getElementById('quiz-btn').textContent = quizMode
+      ? '👁️ Tampilkan Semua Jawaban'
+      : '🎯 Mode Latihan Sidang (Sembunyikan Jawaban)';
+    renderQAs(document.getElementById('qa-search').value);
+  }
+  function filterQA() { renderQAs(document.getElementById('qa-search').value); }
+  function toggleTheme() {
+    document.body.classList.toggle('dark');
+    document.getElementById('theme-btn').textContent = document.body.classList.contains('dark') ? '☀️ Mode Terang' : '🌙 Mode Gelap';
+  }
+
+  goStep(0);
+  calcLift();
+  renderSplit('chrono');
+  renderQAs();
+</script>
+</body>
+</html>
