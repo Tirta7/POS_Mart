@@ -738,12 +738,50 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                 <tbody>
                   {processedRules.length === 0 ? (
                     <tr>
-                      <td colSpan={splitMode === 'chronological_80_20' ? 10 : 9} style={{ textAlign: 'center', padding: '70px 20px', color: '#64748b' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                          <AlertCircle size={42} style={{ opacity: 0.35, color: '#f59e0b' }} />
-                          <div style={{ fontSize: '15px', fontWeight: 700, color: '#334155' }}>Tidak Ada Aturan Asosiasi Valid (Lift &gt; 1)</div>
-                          <div style={{ fontSize: '12.5px', color: '#94a3b8' }}>
-                            Coba turunkan nilai Minimum Support (2%–10%) atau Minimum Confidence pada panel kontrol di atas.
+                      <td colSpan={splitMode === 'chronological_80_20' ? 10 : 9} style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px', maxWidth: '560px', margin: '0 auto' }}>
+                          <AlertCircle size={42} style={{ opacity: 0.45, color: '#f59e0b' }} />
+                          <div style={{ fontSize: '15px', fontWeight: 800, color: '#334155' }}>
+                            {onlyPositiveLift && aprioriResult.rejectedNonPositiveLiftCount > 0
+                              ? `${aprioriResult.rejectedNonPositiveLiftCount} Aturan Disaring Karena Lift ≤ 1 (Tidak Berkorelasi Positif)`
+                              : 'Tidak Ada Aturan Asosiasi Valid (Lift > 1)'}
+                          </div>
+                          <div style={{ fontSize: '12.5px', color: '#64748b', lineHeight: 1.5 }}>
+                            {onlyPositiveLift && aprioriResult.rejectedNonPositiveLiftCount > 0 ? (
+                              <>
+                                Dari <b>{aprioriResult.analyzedTransactions}</b> nota keranjang multi-item, terbentuk <b>{aprioriResult.rejectedNonPositiveLiftCount}</b> aturan pada <b>L<sub>2</sub></b>, tetapi semuanya bernilai <b>Lift ≤ 1</b> (kemunculan acak/produk terlalu umum di hampir semua nota). Sistem otomatis menyembunyikannya sesuai <b>Persamaan (II.3)</b>.
+                              </>
+                            ) : (
+                              <>
+                                Cobalah turunkan nilai Minimum Support / Minimum Confidence pada panel kontrol di atas, atau tambahkan transaksi multi-item pada toko.
+                              </>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '4px' }}>
+                            {minTwoOccurrences && prep.validBaskets < 15 && (
+                              <button
+                                type="button"
+                                onClick={() => setMinTwoOccurrences(false)}
+                                style={{
+                                  background: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px',
+                                  padding: '7px 14px', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                                }}
+                              >
+                                Izinkan Min. 1× Beli (Mode Demo Sampel Kecil)
+                              </button>
+                            )}
+                            {onlyPositiveLift && aprioriResult.rejectedNonPositiveLiftCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setOnlyPositiveLift(false)}
+                                style={{
+                                  background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px',
+                                  padding: '7px 14px', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                                }}
+                              >
+                                Lihat {aprioriResult.rejectedNonPositiveLiftCount} Aturan Lift ≤ 1 (Inspeksi)
+                              </button>
+                            )}
                           </div>
                         </div>
                       </td>
