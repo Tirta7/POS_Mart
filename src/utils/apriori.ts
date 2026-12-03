@@ -69,6 +69,7 @@ export interface AprioriOptions {
   onlyPositiveLift?: boolean;
   splitMode?: 'all' | 'chronological_80_20';
   maxK?: number;
+  minSupportCountOverride?: number;
 }
 
 export interface AprioriAnalysisResult {
@@ -428,7 +429,10 @@ export function runApriori(
     };
   }
 
-  const minSupportCount = Math.max(1, Math.ceil(minSupport * N));
+  const baseCount = Math.max(1, Math.ceil(minSupport * N));
+  const minSupportCount = options.minSupportCountOverride
+    ? Math.max(options.minSupportCountOverride, baseCount)
+    : baseCount;
   const frequentItemsetsByK: { k: number; itemsets: FrequentItemset[] }[] = [];
   const allFrequentMap = new Map<string, FrequentItemset>();
 
@@ -731,7 +735,10 @@ export function runFPGrowth(
     };
   }
 
-  const minSupportCount = Math.max(1, Math.ceil(minSupport * N));
+  const baseCount = Math.max(1, Math.ceil(minSupport * N));
+  const minSupportCount = options.minSupportCountOverride
+    ? Math.max(options.minSupportCountOverride, baseCount)
+    : baseCount;
   const weighted = trainBaskets.map(items => ({ items, count: 1 }));
 
   const itemCounts = new Map<string, number>();

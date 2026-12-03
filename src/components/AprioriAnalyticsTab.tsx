@@ -39,6 +39,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const [timeFilter, setTimeFilter] = useState<'all' | '30' | '7'>('all');
   const [splitMode, setSplitMode] = useState<'all' | 'chronological_80_20'>('chronological_80_20');
   const [onlyPositiveLift, setOnlyPositiveLift] = useState<boolean>(true);
+  const [minTwoOccurrences, setMinTwoOccurrences] = useState<boolean>(true);
   const [showParameters, setShowParameters] = useState<boolean>(true);
 
   // Navigation State (4 Tab Lengkap Sesuai Metodologi Bab III)
@@ -86,8 +87,9 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       excludeSingleItem: true,
       onlyPositiveLift,
       splitMode,
+      minSupportCountOverride: minTwoOccurrences ? 2 : 1,
     });
-  }, [filteredSales, minSupportPct, minConfidencePct, productNameMap, onlyPositiveLift, splitMode]);
+  }, [filteredSales, minSupportPct, minConfidencePct, productNameMap, onlyPositiveLift, splitMode, minTwoOccurrences]);
 
   // Benchmark live Apriori vs FP-Growth (untuk Tab 3)
   const liveBenchmark: BenchmarkComparisonResult | null = useMemo(() => {
@@ -96,8 +98,9 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       excludeSingleItem: true,
       onlyPositiveLift: true,
       splitMode,
+      minSupportCountOverride: minTwoOccurrences ? 2 : 1,
     });
-  }, [activeSubTab, filteredSales, minSupportPct, minConfidencePct, productNameMap, splitMode]);
+  }, [activeSubTab, filteredSales, minSupportPct, minConfidencePct, productNameMap, splitMode, minTwoOccurrences]);
 
   // Uji variasi parameter otomatis (Min. Support 2%, 4%, 6%, 8%, 10% sesuai Tabel III.2–III.4)
   const sensitivitySweep: BenchmarkComparisonResult[] = useMemo(() => {
@@ -106,8 +109,9 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       excludeSingleItem: true,
       onlyPositiveLift: true,
       splitMode,
+      minSupportCountOverride: minTwoOccurrences ? 2 : 1,
     });
-  }, [activeSubTab, filteredSales, minConfidencePct, productNameMap, splitMode]);
+  }, [activeSubTab, filteredSales, minConfidencePct, productNameMap, splitMode, minTwoOccurrences]);
 
   // Filter & Sort Aturan
   const processedRules = useMemo(() => {
@@ -247,6 +251,35 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
         }}>
           <CheckCircle2 size={16} color="#16a34a" />
           <span>{publishNotice}</span>
+        </div>
+      )}
+
+      {/* Small-Sample Academic Warning Banner when local dev DB has < 15 valid multi-item baskets */}
+      {prep.validBaskets < 15 && (
+        <div style={{
+          background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e',
+          borderRadius: '10px', padding: '8px 14px', fontSize: '12px', fontWeight: 600,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexShrink: 0,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertCircle size={15} color="#d97706" style={{ flexShrink: 0 }} />
+            <span>
+              <b>Sampel Keranjang Terbatas ({prep.validBaskets} nota multi-item valid dari {prep.rawTransactions} nota):</b>{' '}
+              Data lokal masih didominasi nota 1-item ({prep.singleItemExcluded} nota). {minTwoOccurrences ? 'Filter "Min. ≥ 2× Beli" aktif mencegah aturan kebetulan dari 1 struk tunggal.' : 'Hati-hati: aturan dari 1× kemunculan dapat memicu Confidence 100% semu.'}
+            </span>
+          </div>
+          {aprioriResult.rules.length === 0 && minTwoOccurrences && (
+            <button
+              type="button"
+              onClick={() => setMinTwoOccurrences(false)}
+              style={{
+                background: '#d97706', color: '#ffffff', border: 'none', borderRadius: '7px',
+                padding: '4px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
+              }}
+            >
+              Izinkan Min. 1× (Mode Demo)
+            </button>
+          )}
         </div>
       )}
 
@@ -549,7 +582,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                   Minimum Support P(A ∪ B) — Rentang Uji 2%–10%:
                 </span>
                 <span style={{ background: '#fee2e2', color: '#b91c1c', fontSize: '11px', fontWeight: 800, padding: '1px 6px', borderRadius: '4px' }}>
-                  {minSupportPct}% (Min. {Math.max(1, Math.ceil((minSupportPct / 100) * aprioriResult.analyzedTransactions))} nota)
+                  {minSupportPct}% (Min. {Math.max(minTwoOccurrences ? 2 : 1, Math.ceil((minSupportPct / 100) * aprioriResult.analyzedTransactions))} nota)
                 </span>
               </div>
               <input
@@ -575,22 +608,40 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
               />
             </div>
 
-            {/* Syarat Wajib Lift > 1 Toggle */}
-            <label style={{
-              display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer',
-              background: onlyPositiveLift ? '#f0fdf4' : '#fef2f2',
-              border: '1px solid', borderColor: onlyPositiveLift ? '#86efac' : '#fca5a5',
-              padding: '8px 12px', borderRadius: '10px', fontSize: '11.5px', fontWeight: 800,
-              color: onlyPositiveLift ? '#166534' : '#991b1b', whiteSpace: 'nowrap'
-            }}>
-              <input
-                type="checkbox"
-                checked={onlyPositiveLift}
-                onChange={(e) => setOnlyPositiveLift(e.target.checked)}
-                style={{ accentColor: '#16a34a', width: '14px', height: '14px', cursor: 'pointer' }}
-              />
-              <span>Wajib Lift &gt; 1 (Pers. II.3)</span>
-            </label>
+            {/* Syarat Wajib Lift > 1 & Anti-Noise Min >= 2x Toggle */}
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <label style={{
+                display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer',
+                background: minTwoOccurrences ? '#eff6ff' : '#f8fafc',
+                border: '1px solid', borderColor: minTwoOccurrences ? '#93c5fd' : '#cbd5e1',
+                padding: '7px 10px', borderRadius: '10px', fontSize: '11.5px', fontWeight: 800,
+                color: minTwoOccurrences ? '#1d4ed8' : '#475569', whiteSpace: 'nowrap'
+              }} title="Mencegah aturan semu yang hanya terjadi pada 1 nota tunggal">
+                <input
+                  type="checkbox"
+                  checked={minTwoOccurrences}
+                  onChange={(e) => setMinTwoOccurrences(e.target.checked)}
+                  style={{ accentColor: '#2563eb', width: '14px', height: '14px', cursor: 'pointer' }}
+                />
+                <span>Min. ≥ 2× Beli</span>
+              </label>
+
+              <label style={{
+                display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer',
+                background: onlyPositiveLift ? '#f0fdf4' : '#fef2f2',
+                border: '1px solid', borderColor: onlyPositiveLift ? '#86efac' : '#fca5a5',
+                padding: '7px 10px', borderRadius: '10px', fontSize: '11.5px', fontWeight: 800,
+                color: onlyPositiveLift ? '#166534' : '#991b1b', whiteSpace: 'nowrap'
+              }}>
+                <input
+                  type="checkbox"
+                  checked={onlyPositiveLift}
+                  onChange={(e) => setOnlyPositiveLift(e.target.checked)}
+                  style={{ accentColor: '#16a34a', width: '14px', height: '14px', cursor: 'pointer' }}
+                />
+                <span>Wajib Lift &gt; 1 (Pers. II.3)</span>
+              </label>
+            </div>
           </div>
         )}
 

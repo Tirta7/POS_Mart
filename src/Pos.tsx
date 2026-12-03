@@ -696,18 +696,18 @@ function App() {
     return res.rules.filter(r => r.lift > 1.0);
   }, [publishedApriori, sales, storeProducts]);
 
-  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (cek stok aktif > 0!)
+  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (cek stok tersedia = fisik - reserved!)
   const cashierSuggestions = useMemo(() => {
     if (cart.length === 0 || aprioriRules.length === 0) return [];
     const cartProductIds = cart.map(i => String(i.id));
     const stockMap: Record<string, number> = {};
-    for (const p of storeProducts) {
+    for (const p of PRODUCTS) {
       stockMap[p.id] = p.variants && p.variants.length > 0
-        ? p.variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
-        : (Number(p.stock) || 0);
+        ? p.variants.reduce((sum, v) => sum + Math.max(0, Number(v.availableStock) || 0), 0)
+        : Math.max(0, Number(p.availableStock) || 0);
     }
     return getCrossSellingSuggestions(cartProductIds, aprioriRules, 2, stockMap);
-  }, [cart, aprioriRules, storeProducts]);
+  }, [cart, aprioriRules, PRODUCTS]);
 
   // Synchronize state with Customer Facing Display (CFD) in real-time
   const emitCfdState = useCallback((override?: any) => {
@@ -2508,7 +2508,7 @@ function App() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   {cashierSuggestions.map((sug: any) => {
-                    const matchedProd = storeProducts.find(p => p.id === sug.productId);
+                    const matchedProd = PRODUCTS.find(p => p.id === sug.productId);
                     if (!matchedProd) return null;
                     return (
                       <div key={sug.productId} style={{
@@ -2521,12 +2521,12 @@ function App() {
                             {matchedProd.name}
                           </div>
                           <div style={{ fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
-                            {formatIDR(matchedProd.sellingPrice)} • Keyakinan: {(sug.confidence * 100).toFixed(0)}% • Lift: {sug.lift.toFixed(2)}x
+                            {formatIDR(matchedProd.price)} • Keyakinan: {(sug.confidence * 100).toFixed(0)}% • Lift: {sug.lift.toFixed(2)}x
                           </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() => addToCart(matchedProd)}
+                          onClick={() => handleProductClick(matchedProd)}
                           style={{
                             background: '#d97706', color: '#ffffff', border: 'none',
                             padding: '4px 8px', borderRadius: '6px', fontSize: '10.5px',
