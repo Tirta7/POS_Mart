@@ -32,7 +32,13 @@ import QuickRestockModal from './components/QuickRestockModal';
 import { sendCfdUpdate, subscribeCfd } from './utils/cfdSync';
 import CfdLauncherModal from './components/CfdLauncherModal';
 import DeliveryPosView from './components/DeliveryPosView';
-import { runApriori, getCrossSellingSuggestions } from './utils/apriori';
+import {
+  runApriori,
+  getCrossSellingSuggestions,
+  loadPublishedAprioriConfig,
+  PUBLISHED_APRIORI_EVENT,
+  type PublishedAprioriConfig,
+} from './utils/apriori';
 
 /** Tanggal & jam real-time (mengikuti jam perangkat), diperbarui tiap detik. */
 function LiveClock() {
@@ -661,23 +667,47 @@ function App() {
     return 'Rp ' + num.toLocaleString('id-ID');
   };
 
-  // Apriori AI Rules untuk Rekomendasi Cross-Selling Realtime
+  // Aturan Apriori tersimpan dari Back-Office (sesuai Gambar III.3: mining terpisah dari kasir)
+  const [publishedApriori, setPublishedApriori] = useState<PublishedAprioriConfig | null>(() => loadPublishedAprioriConfig());
+
+  useEffect(() => {
+    const onRulesUpdated = (e: Event) => {
+      const custom = e as CustomEvent<PublishedAprioriConfig>;
+      setPublishedApriori(custom.detail || loadPublishedAprioriConfig());
+    };
+    window.addEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
+    return () => window.removeEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
+  }, []);
+
+  // Apriori AI Rules untuk Rekomendasi Cross-Selling Realtime (Wajib Lift > 1)
   const aprioriRules = useMemo(() => {
+    if (publishedApriori && publishedApriori.rules.length > 0) {
+      return publishedApriori.rules.filter(r => r.lift > 1.0);
+    }
     if (!sales || sales.length === 0) return [];
     const prodMap: Record<string, string> = {};
     for (const p of storeProducts) {
       prodMap[p.id] = p.name;
     }
-    const res = runApriori(sales, 0.02, 0.25, prodMap);
+    const res = runApriori(sales, 0.03, 0.3, prodMap, {
+      excludeSingleItem: true,
+      onlyPositiveLift: true,
+    });
     return res.rules.filter(r => r.lift > 1.0);
-  }, [sales, storeProducts]);
+  }, [publishedApriori, sales, storeProducts]);
 
-  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini
+  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (cek stok aktif > 0!)
   const cashierSuggestions = useMemo(() => {
     if (cart.length === 0 || aprioriRules.length === 0) return [];
     const cartProductIds = cart.map(i => String(i.id));
-    return getCrossSellingSuggestions(cartProductIds, aprioriRules, 2);
-  }, [cart, aprioriRules]);
+    const stockMap: Record<string, number> = {};
+    for (const p of storeProducts) {
+      stockMap[p.id] = p.variants && p.variants.length > 0
+        ? p.variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
+        : (Number(p.stock) || 0);
+    }
+    return getCrossSellingSuggestions(cartProductIds, aprioriRules, 2, stockMap);
+  }, [cart, aprioriRules, storeProducts]);
 
   // Synchronize state with Customer Facing Display (CFD) in real-time
   const emitCfdState = useCallback((override?: any) => {
@@ -2491,7 +2521,7 @@ function App() {
                             {matchedProd.name}
                           </div>
                           <div style={{ fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
-                            {formatIDR(matchedProd.sellingPrice)} • Korelasi: {sug.lift.toFixed(1)}x
+                            {formatIDR(matchedProd.sellingPrice)} • Keyakinan: {(sug.confidence * 100).toFixed(0)}% • Lift: {sug.lift.toFixed(2)}x
                           </div>
                         </div>
                         <button
