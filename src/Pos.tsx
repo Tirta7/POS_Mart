@@ -676,6 +676,8 @@ function App() {
   const [publishedApriori, setPublishedApriori] = useState<PublishedAprioriConfig | null>(() => loadPublishedAprioriConfig());
   const [dismissedSuggestionIds, setDismissedSuggestionIds] = useState<string[]>([]);
   const [aiAdoptedProductIds, setAiAdoptedProductIds] = useState<string[]>([]);
+  const [showAllSuggestions, setShowAllSuggestions] = useState<boolean>(false);
+  const [aiCardCollapsed, setAiCardCollapsed] = useState<boolean>(false);
 
   useEffect(() => {
     const onRulesUpdated = (e: Event) => {
@@ -712,10 +714,11 @@ function App() {
     if (cart.length === 0) {
       if (dismissedSuggestionIds.length > 0) setDismissedSuggestionIds([]);
       if (aiAdoptedProductIds.length > 0) setAiAdoptedProductIds([]);
+      if (showAllSuggestions) setShowAllSuggestions(false);
     }
   }, [cart.length]);
 
-  // Apriori AI Rules untuk Rekomendasi Cross-Selling Realtime (Wajib Lift > 1)
+  // Apriori AI Rules untuk Rekomendasi Cross-Selling Realtime (Wajib Lift > 1, selaras Back-Office)
   const aprioriRules = useMemo(() => {
     if (publishedApriori && publishedApriori.rules.length > 0) {
       return publishedApriori.rules.filter(r => r.lift > 1.0);
@@ -725,15 +728,26 @@ function App() {
     for (const p of storeProducts) {
       prodMap[p.id] = p.name;
     }
-    const res = runApriori(sales, 0.03, 0.3, prodMap, {
+    let res = runApriori(sales, 0.03, 0.3, prodMap, {
       excludeSingleItem: true,
       onlyPositiveLift: true,
+      splitMode: 'chronological_80_20',
+      minSupportCountOverride: 2,
     });
+    // Jika dataset lokal masih < 5 nota valid sehingga belum menghasilkan aturan min 2x, izinkan min 1x
+    if (res.rules.length === 0 && res.preprocessing.validBaskets > 0 && res.preprocessing.validBaskets < 5) {
+      res = runApriori(sales, 0.03, 0.3, prodMap, {
+        excludeSingleItem: true,
+        onlyPositiveLift: true,
+        splitMode: 'chronological_80_20',
+        minSupportCountOverride: 1,
+      });
+    }
     return res.rules.filter(r => r.lift > 1.0);
   }, [publishedApriori, sales, storeProducts]);
 
-  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (cek stok tersedia = fisik - reserved!)
-  const { cashierSuggestions, cashierStockMap } = useMemo(() => {
+  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (ambil hingga 8 terkuat)
+  const { cashierSuggestions, cashierStockMap, recommendedProductMap } = useMemo(() => {
     const stockMap: Record<string, number> = {};
     for (const p of PRODUCTS) {
       stockMap[p.id] = p.variants && p.variants.length > 0
@@ -741,18 +755,26 @@ function App() {
         : Math.max(0, Number(p.availableStock) || 0);
     }
     if (cart.length === 0 || aprioriRules.length === 0) {
-      return { cashierSuggestions: [] as CrossSellSuggestion[], cashierStockMap: stockMap };
+      return {
+        cashierSuggestions: [] as CrossSellSuggestion[],
+        cashierStockMap: stockMap,
+        recommendedProductMap: new Map<string, CrossSellSuggestion>(),
+      };
     }
     const cartProductIds = cart.map(i => String(i.id));
+    const list = getCrossSellingSuggestions(
+      cartProductIds,
+      aprioriRules,
+      8,
+      stockMap,
+      new Set(dismissedSuggestionIds)
+    );
+    const recMap = new Map<string, CrossSellSuggestion>();
+    for (const item of list) recMap.set(item.productId, item);
     return {
-      cashierSuggestions: getCrossSellingSuggestions(
-        cartProductIds,
-        aprioriRules,
-        2,
-        stockMap,
-        new Set(dismissedSuggestionIds)
-      ),
+      cashierSuggestions: list,
       cashierStockMap: stockMap,
+      recommendedProductMap: recMap,
     };
   }, [cart, aprioriRules, PRODUCTS, dismissedSuggestionIds]);
 
@@ -2262,8 +2284,18 @@ function App() {
               }
 
               // Standard Grid & Compact Grid
+              const aiRec = recommendedProductMap.get(String(product.id));
               return (
-                <div key={product.id} className="product-card" onClick={() => handleProductClick(product)}>
+                <div
+                  key={product.id}
+                  className="product-card"
+                  onClick={() => handleProductClick(product)}
+                  style={aiRec ? {
+                    borderColor: '#f59e0b',
+                    boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.18)',
+                    background: 'linear-gradient(180deg, #fffdf5 0%, #ffffff 42%)'
+                  } : undefined}
+                >
                   <img 
                     src={product.img} 
                     alt={product.name} 
@@ -2271,7 +2303,24 @@ function App() {
                     onError={handleProductImageError}
                   />
                   {product.badge && <div className="product-num">#{product.badge}</div>}
-                  {product.tag && (
+                  {aiRec ? (
+                    <div
+                      className="product-badge"
+                      title={aiRec.reason}
+                      style={{
+                        background: aiRec.strategyType === 'BUNDLING' ? '#7c3aed' : '#d97706',
+                        color: '#ffffff',
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        zIndex: 3
+                      }}
+                    >
+                      ★ Saran AI {(aiRec.confidence * 100).toFixed(0)}%
+                    </div>
+                  ) : product.tag && (
                     <div className={`product-badge ${product.tagColor === 'promo' ? 'promo' : ''}`}>
                       {product.tag}
                     </div>
@@ -2533,103 +2582,158 @@ function App() {
           </div>
 
           <div className="payment-section">
-            {/* Real-time AI Cross-Selling Suggestion Card */}
-            {cashierSuggestions.length > 0 && (
-              <div style={{
-                margin: '0 0 12px 0',
-                padding: '10px 12px',
-                background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
-                borderRadius: '12px',
-                border: '1px solid #fde68a',
-                boxShadow: '0 1px 3px rgba(245, 158, 11, 0.08)'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 800, color: '#92400e' }}>
-                    <Sparkles size={13} className="text-amber-500" />
-                    <span>Saran AI Kasir (Lift &gt; 1)</span>
-                  </div>
-                  <span style={{ fontSize: '9.5px', background: publishedApriori?.syncedFromServer ? '#0f172a' : '#f59e0b', color: '#ffffff', fontWeight: 700, padding: '1px 6px', borderRadius: '4px' }}>
-                    {publishedApriori?.syncedFromServer ? 'Apriori • Synced' : 'Apriori'}
-                  </span>
-                </div>
+            {/* Real-time AI Cross-Selling Suggestion Card (Top-2 + Expandable + Collapsible) */}
+            {cashierSuggestions.length > 0 && (() => {
+              const visibleSuggestions = showAllSuggestions ? cashierSuggestions : cashierSuggestions.slice(0, 2);
+              const hiddenCount = Math.max(0, cashierSuggestions.length - 2);
+              return (
+                <div style={{
+                  margin: '0 0 10px 0',
+                  padding: '9px 11px',
+                  background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+                  borderRadius: '12px',
+                  border: '1px solid #fde68a',
+                  boxShadow: '0 1px 3px rgba(245, 158, 11, 0.08)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: aiCardCollapsed ? '0' : '6px', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setAiCardCollapsed(prev => !prev)}
+                      title={aiCardCollapsed ? 'Buka daftar Saran AI' : 'Perkecil agar daftar keranjang lebih lega'}
+                      style={{
+                        background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 800, color: '#92400e',
+                        minWidth: 0
+                      }}
+                    >
+                      <Sparkles size={13} className="text-amber-500" style={{ flexShrink: 0 }} />
+                      <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        Saran AI Kasir ({cashierSuggestions.length})
+                      </span>
+                      {aiCardCollapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    </button>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {cashierSuggestions.map((sug: CrossSellSuggestion) => {
-                    const matchedProd = PRODUCTS.find(p => p.id === sug.productId);
-                    if (!matchedProd) return null;
-                    const remStock = cashierStockMap[sug.productId] ?? matchedProd.availableStock ?? 0;
-                    const isBundle = sug.strategyType === 'BUNDLING';
-                    return (
-                      <div key={sug.productId} style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        background: '#ffffff', padding: '7px 9px', borderRadius: '9px',
-                        border: '1px solid #fef08a', gap: '6px'
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                      {hiddenCount > 0 && !aiCardCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllSuggestions(prev => !prev)}
+                          style={{
+                            background: '#ffffff', color: '#b45309', border: '1px solid #fcd34d',
+                            borderRadius: '5px', padding: '1px 6px', fontSize: '9.5px', fontWeight: 800, cursor: 'pointer'
+                          }}
+                        >
+                          {showAllSuggestions ? 'Ringkas (2)' : `Lihat ${cashierSuggestions.length}`}
+                        </button>
+                      )}
+                      <span style={{ fontSize: '9.5px', background: publishedApriori?.syncedFromServer ? '#0f172a' : '#f59e0b', color: '#ffffff', fontWeight: 700, padding: '1px 6px', borderRadius: '4px' }}>
+                        {publishedApriori?.syncedFromServer ? 'Apriori • Synced' : 'Apriori'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {!aiCardCollapsed && (
+                    <>
+                      <div style={{
+                        display: 'flex', flexDirection: 'column', gap: '6px',
+                        maxHeight: showAllSuggestions ? '185px' : 'none',
+                        overflowY: showAllSuggestions ? 'auto' : 'visible',
+                        paddingRight: showAllSuggestions ? '2px' : 0
                       }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '2px' }}>
-                            <span style={{
-                              fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
-                              background: isBundle ? '#f3e8ff' : '#dcfce7',
-                              color: isBundle ? '#6b21a8' : '#166534',
-                              whiteSpace: 'nowrap', flexShrink: 0
+                        {visibleSuggestions.map((sug: CrossSellSuggestion) => {
+                          const matchedProd = PRODUCTS.find(p => p.id === sug.productId);
+                          if (!matchedProd) return null;
+                          const remStock = cashierStockMap[sug.productId] ?? matchedProd.availableStock ?? 0;
+                          const isBundle = sug.strategyType === 'BUNDLING';
+                          return (
+                            <div key={sug.productId} style={{
+                              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                              background: '#ffffff', padding: '7px 9px', borderRadius: '9px',
+                              border: '1px solid #fef08a', gap: '6px'
                             }}>
-                              {isBundle ? 'Bundling' : 'Cross-Sell'}
-                            </span>
-                            <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                              {matchedProd.name}
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '2px' }}>
+                                  <span style={{
+                                    fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
+                                    background: isBundle ? '#f3e8ff' : '#dcfce7',
+                                    color: isBundle ? '#6b21a8' : '#166534',
+                                    whiteSpace: 'nowrap', flexShrink: 0
+                                  }}>
+                                    {isBundle ? 'Bundling' : 'Cross-Sell'}
+                                  </span>
+                                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {matchedProd.name}
+                                  </div>
+                                </div>
+                                <div style={{ fontSize: '10px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: '2px' }}>
+                                  {sug.reason}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
+                                  <span>{formatIDR(matchedProd.price)}</span>
+                                  <span>• Conf {(sug.confidence * 100).toFixed(0)}%</span>
+                                  <span>• Lift {sug.lift.toFixed(2)}x</span>
+                                  <span style={{
+                                    fontSize: '9.5px', fontWeight: 700, padding: '0px 5px', borderRadius: '4px',
+                                    background: remStock <= 3 ? '#fee2e2' : '#f0fdf4',
+                                    color: remStock <= 3 ? '#b91c1c' : '#15803d'
+                                  }}>
+                                    Stok: {remStock}
+                                  </span>
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAiAdoptedProductIds(prev => prev.includes(matchedProd.id) ? prev : [...prev, matchedProd.id]);
+                                    trackAprioriAdoption({ addedIncrement: 1 });
+                                    handleProductClick(matchedProd);
+                                  }}
+                                  style={{
+                                    background: '#d97706', color: '#ffffff', border: 'none',
+                                    padding: '5px 8px', borderRadius: '6px', fontSize: '10.5px',
+                                    fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px'
+                                  }}
+                                >
+                                  <Plus size={11} /> Tambah
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Abaikan saran ini untuk transaksi sekarang"
+                                  onClick={() => setDismissedSuggestionIds(prev => prev.includes(sug.productId) ? prev : [...prev, sug.productId])}
+                                  style={{
+                                    background: '#f8fafc', color: '#94a3b8', border: '1px solid #e2e8f0',
+                                    width: '22px', height: '24px', borderRadius: '6px', cursor: 'pointer',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0
+                                  }}
+                                >
+                                  <X size={11} />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                          <div style={{ fontSize: '10px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: '2px' }}>
-                            {sug.reason}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
-                            <span>{formatIDR(matchedProd.price)}</span>
-                            <span>• Conf {(sug.confidence * 100).toFixed(0)}%</span>
-                            <span>• Lift {sug.lift.toFixed(2)}x</span>
-                            <span style={{
-                              fontSize: '9.5px', fontWeight: 700, padding: '0px 5px', borderRadius: '4px',
-                              background: remStock <= 3 ? '#fee2e2' : '#f0fdf4',
-                              color: remStock <= 3 ? '#b91c1c' : '#15803d'
-                            }}>
-                              Stok: {remStock}
-                            </span>
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAiAdoptedProductIds(prev => prev.includes(matchedProd.id) ? prev : [...prev, matchedProd.id]);
-                              trackAprioriAdoption({ addedIncrement: 1 });
-                              handleProductClick(matchedProd);
-                            }}
-                            style={{
-                              background: '#d97706', color: '#ffffff', border: 'none',
-                              padding: '5px 8px', borderRadius: '6px', fontSize: '10.5px',
-                              fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px'
-                            }}
-                          >
-                            <Plus size={11} /> Tambah
-                          </button>
-                          <button
-                            type="button"
-                            title="Abaikan saran ini untuk transaksi sekarang"
-                            onClick={() => setDismissedSuggestionIds(prev => prev.includes(sug.productId) ? prev : [...prev, sug.productId])}
-                            style={{
-                              background: '#f8fafc', color: '#94a3b8', border: '1px solid #e2e8f0',
-                              width: '22px', height: '24px', borderRadius: '6px', cursor: 'pointer',
-                              display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0
-                            }}
-                          >
-                            <X size={11} />
-                          </button>
-                        </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
+
+                      {hiddenCount > 0 && !showAllSuggestions && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllSuggestions(true)}
+                          style={{
+                            width: '100%', marginTop: '6px', padding: '4px 8px',
+                            background: 'rgba(255,255,255,0.72)', border: '1px dashed #f59e0b',
+                            borderRadius: '7px', fontSize: '10.5px', fontWeight: 700,
+                            color: '#b45309', cursor: 'pointer'
+                          }}
+                        >
+                          + Lihat {hiddenCount} rekomendasi lainnya
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="totals-row">
               <span>Subtotal Pesanan</span>

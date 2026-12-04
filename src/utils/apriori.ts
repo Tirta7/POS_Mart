@@ -1045,7 +1045,7 @@ export function getCrossSellingSuggestions(
           support: rule.support,
           triggeredByNames: rule.antecedentNames,
           strategyType: rule.lift >= 1.5 ? 'BUNDLING' : 'CROSS_SELLING',
-          reason: `Karena beli ${rule.antecedentNames.join(' + ')} (${(rule.confidence * 100).toFixed(0)}%, Lift ${rule.lift.toFixed(2)}x)`,
+          reason: `Karena beli: ${rule.antecedentNames.join(' + ')}`,
         });
       }
     }
