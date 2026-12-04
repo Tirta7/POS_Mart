@@ -2810,6 +2810,7 @@ app.get('/api/analytics/association', async (req, res) => {
     const splitMode = req.query.splitMode === 'all' ? 'all' : 'chronological_80_20';
     const onlyPositiveLift = req.query.onlyPositiveLift !== 'false';
     const minOccurrences = Math.max(1, Number(req.query.minOccurrences ?? 2));
+    const useTimeDecay = req.query.useTimeDecay === 'true';
 
     const whereTx = { tenant_id: req.tenantId };
     if (daysParam === '30' || daysParam === '7') {
@@ -2849,6 +2850,8 @@ app.get('/api/analytics/association', async (req, res) => {
       onlyPositiveLift,
       splitMode,
       minSupportCountOverride: minOccurrences,
+      useTimeDecay,
+      recencyHalfLifeDays: 30,
     };
 
     const apriori = runAprioriServer(transactions, minSupport, minConfidence, productNameMap, opts);

@@ -32,6 +32,8 @@ function formatShortDate(d) {
 export function preprocessTransactions(transactions, productNameMap = {}, options = {}) {
   const excludeSingleItem = options.excludeSingleItem ?? true;
   const splitMode = options.splitMode ?? 'chronological_80_20';
+  const useTimeDecay = Boolean(options.useTimeDecay);
+  const halfLifeDays = Math.max(1, Number(options.recencyHalfLifeDays ?? 30));
   const nameLookup = { ...productNameMap };
 
   let voidExcluded = 0;
@@ -96,8 +98,22 @@ export function preprocessTransactions(transactions, productNameMap = {}, option
     testSlice = validTimedBaskets.slice(splitIdx);
   }
 
+  let trainWeights = trainSlice.map(() => 1);
+  if (useTimeDecay && trainSlice.length > 0) {
+    const refTime = Math.max(...trainSlice.map(b => b.time), 1);
+    trainWeights = trainSlice.map(b => {
+      if (b.time <= 0 || refTime <= 0) return 1;
+      const ageDays = Math.max(0, (refTime - b.time) / (1000 * 60 * 60 * 24));
+      return Math.exp(-Math.LN2 * (ageDays / halfLifeDays));
+    });
+  }
+  const effectiveWeightSum = trainWeights.reduce((acc, w) => acc + w, 0);
+
   return {
     trainBaskets: trainSlice.map(b => b.items),
+    trainWeights,
+    effectiveWeightSum,
+    useTimeDecay,
     testBaskets: testSlice.map(b => b.items),
     nameLookup,
     preprocessing: {
@@ -203,6 +219,13 @@ function generateRulesFromFrequentItemsets(frequentItemsetsByK, allFrequentMap, 
             interpretation = `Korelasi Negatif / Jebakan (Lift ${lift.toFixed(2)}x < 1): Meskipun confidence ${(confidence * 100).toFixed(1)}%, produk ${conLabel} dibeli lebih jarang oleh pembeli ${antLabel} dibanding rata-rata toko (${(conSupport * 100).toFixed(1)}%). Ditolak dari rekomendasi kasir.`;
           }
 
+          const leverage = jointSupport - antSupport * conSupport;
+          const conviction = confidence >= 0.9999 ? 99.9 : (1 - conSupport) / Math.max(1e-9, 1 - confidence);
+          const revConf = jointSupport / conSupport;
+          const kulczynski = 0.5 * (confidence + revConf);
+          const irDenom = antSupport + conSupport - jointSupport;
+          const imbalanceRatio = irDenom > 0 ? Math.abs(antSupport - conSupport) / irDenom : 0;
+
           rules.push({
             antecedent: antecedentSorted,
             antecedentNames: antecedentSorted.map(id => nameLookup[id] || id),
@@ -213,6 +236,10 @@ function generateRulesFromFrequentItemsets(frequentItemsetsByK, allFrequentMap, 
             consequentSupport: conSupport,
             confidence,
             lift,
+            leverage: Number(leverage.toFixed(4)),
+            conviction: Number(Math.min(99.9, Math.max(0, conviction)).toFixed(3)),
+            kulczynski: Number(kulczynski.toFixed(4)),
+            imbalanceRatio: Number(imbalanceRatio.toFixed(4)),
             interpretation,
             recommendationType,
           });
@@ -234,8 +261,9 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
   const onlyPositiveLift = options.onlyPositiveLift ?? true;
   const maxK = options.maxK ?? 4;
   const prepared = preprocessTransactions(transactions, productNameMap, options);
-  const { trainBaskets, testBaskets, nameLookup, preprocessing } = prepared;
+  const { trainBaskets, trainWeights, effectiveWeightSum, useTimeDecay, testBaskets, nameLookup, preprocessing } = prepared;
   const N = trainBaskets.length;
+  const W = effectiveWeightSum > 0 ? effectiveWeightSum : N;
   const t0 = nowMs();
 
   if (N === 0) {
@@ -255,20 +283,26 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
     };
   }
 
-  const baseCount = Math.max(1, Math.ceil(minSupport * N));
-  const minSupportCount = options.minSupportCountOverride ? Math.max(options.minSupportCountOverride, baseCount) : baseCount;
+  const avgW = W / N;
+  const minSupportCount = useTimeDecay
+    ? Math.max(options.minSupportCountOverride ? options.minSupportCountOverride * avgW : 1e-6, minSupport * W)
+    : (options.minSupportCountOverride
+        ? Math.max(options.minSupportCountOverride, Math.max(1, Math.ceil(minSupport * N)))
+        : Math.max(1, Math.ceil(minSupport * N)));
   const frequentItemsetsByK = [];
   const allFrequentMap = new Map();
 
   const itemCounts = new Map();
-  for (const basket of trainBaskets) {
-    for (const item of basket) itemCounts.set(item, (itemCounts.get(item) || 0) + 1);
+  for (let bIdx = 0; bIdx < trainBaskets.length; bIdx++) {
+    const w = trainWeights[bIdx] ?? 1;
+    for (const item of trainBaskets[bIdx]) itemCounts.set(item, (itemCounts.get(item) || 0) + w);
   }
 
   const L1 = [];
   for (const [item, count] of itemCounts.entries()) {
-    if (count >= minSupportCount) {
-      const fi = { items: [item], itemNames: [nameLookup[item] || item], supportCount: count, support: count / N };
+    if (count + 1e-9 >= minSupportCount) {
+      const sc = useTimeDecay ? Number(count.toFixed(2)) : count;
+      const fi = { items: [item], itemNames: [nameLookup[item] || item], supportCount: sc, support: count / W };
       L1.push(fi);
       allFrequentMap.set(item, fi);
     }
@@ -309,12 +343,13 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
     if (candidates.length === 0) break;
 
     const candidateCounts = new Map();
-    for (const basket of trainBaskets) {
-      const bSet = new Set(basket);
+    for (let bIdx = 0; bIdx < trainBaskets.length; bIdx++) {
+      const w = trainWeights[bIdx] ?? 1;
+      const bSet = new Set(trainBaskets[bIdx]);
       for (const cand of candidates) {
         if (cand.every(c => bSet.has(c))) {
           const key = cand.join('|');
-          candidateCounts.set(key, (candidateCounts.get(key) || 0) + 1);
+          candidateCounts.set(key, (candidateCounts.get(key) || 0) + w);
         }
       }
     }
@@ -324,8 +359,9 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
     for (const cand of candidates) {
       const key = cand.join('|');
       const count = candidateCounts.get(key) || 0;
-      if (count >= minSupportCount) {
-        const fi = { items: cand, itemNames: cand.map(id => nameLookup[id] || id), supportCount: count, support: count / N };
+      if (count + 1e-9 >= minSupportCount) {
+        const sc = useTimeDecay ? Number(count.toFixed(2)) : count;
+        const fi = { items: cand, itemNames: cand.map(id => nameLookup[id] || id), supportCount: sc, support: count / W };
         Lk.push(fi);
         nextPrev.push(cand);
         allFrequentMap.set(key, fi);
@@ -340,7 +376,7 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
   }
 
   const { rules, rejectedNonPositiveLiftCount } = generateRulesFromFrequentItemsets(
-    frequentItemsetsByK, allFrequentMap, itemCounts, N, minConfidence, onlyPositiveLift, nameLookup
+    frequentItemsetsByK, allFrequentMap, itemCounts, W, minConfidence, onlyPositiveLift, nameLookup
   );
   const executionTimeMs = Number((nowMs() - t0).toFixed(3));
   if (testBaskets.length > 0) attachTestValidation(rules, testBaskets);
@@ -378,7 +414,7 @@ function buildFPTree(weightedTransactions, minSupportCount) {
   }
   const headerTable = new Map();
   for (const [item, count] of counts.entries()) {
-    if (count >= minSupportCount) headerTable.set(item, { count, head: null });
+    if (count + 1e-9 >= minSupportCount) headerTable.set(item, { count, head: null });
   }
   const root = new FPNode(null, 0, null);
   if (headerTable.size === 0) return { root, headerTable };
@@ -438,8 +474,9 @@ export function runFPGrowthServer(transactions, minSupport = 0.03, minConfidence
   const onlyPositiveLift = options.onlyPositiveLift ?? true;
   const maxK = options.maxK ?? 4;
   const prepared = preprocessTransactions(transactions, productNameMap, options);
-  const { trainBaskets, testBaskets, nameLookup, preprocessing } = prepared;
+  const { trainBaskets, trainWeights, effectiveWeightSum, useTimeDecay, testBaskets, nameLookup, preprocessing } = prepared;
   const N = trainBaskets.length;
+  const W = effectiveWeightSum > 0 ? effectiveWeightSum : N;
   const t0 = nowMs();
 
   if (N === 0) {
@@ -459,12 +496,17 @@ export function runFPGrowthServer(transactions, minSupport = 0.03, minConfidence
     };
   }
 
-  const baseCount = Math.max(1, Math.ceil(minSupport * N));
-  const minSupportCount = options.minSupportCountOverride ? Math.max(options.minSupportCountOverride, baseCount) : baseCount;
-  const weighted = trainBaskets.map(items => ({ items, count: 1 }));
+  const avgW = W / N;
+  const minSupportCount = useTimeDecay
+    ? Math.max(options.minSupportCountOverride ? options.minSupportCountOverride * avgW : 1e-6, minSupport * W)
+    : (options.minSupportCountOverride
+        ? Math.max(options.minSupportCountOverride, Math.max(1, Math.ceil(minSupport * N)))
+        : Math.max(1, Math.ceil(minSupport * N)));
+  const weighted = trainBaskets.map((items, idx) => ({ items, count: trainWeights[idx] ?? 1 }));
   const itemCounts = new Map();
-  for (const basket of trainBaskets) {
-    for (const item of basket) itemCounts.set(item, (itemCounts.get(item) || 0) + 1);
+  for (let bIdx = 0; bIdx < trainBaskets.length; bIdx++) {
+    const w = trainWeights[bIdx] ?? 1;
+    for (const item of trainBaskets[bIdx]) itemCounts.set(item, (itemCounts.get(item) || 0) + w);
   }
 
   const { headerTable } = buildFPTree(weighted, minSupportCount);
@@ -474,7 +516,8 @@ export function runFPGrowthServer(transactions, minSupport = 0.03, minConfidence
   const byKMap = new Map();
   const allFrequentMap = new Map();
   for (const [key, entry] of collected.entries()) {
-    const fi = { items: entry.items, itemNames: entry.items.map(id => nameLookup[id] || id), supportCount: entry.count, support: entry.count / N };
+    const sc = useTimeDecay ? Number(entry.count.toFixed(2)) : entry.count;
+    const fi = { items: entry.items, itemNames: entry.items.map(id => nameLookup[id] || id), supportCount: sc, support: entry.count / W };
     allFrequentMap.set(key, fi);
     const k = entry.items.length;
     if (!byKMap.has(k)) byKMap.set(k, []);
@@ -486,7 +529,7 @@ export function runFPGrowthServer(transactions, minSupport = 0.03, minConfidence
     .map(([k, itemsets]) => ({ k, itemsets: itemsets.sort((a, b) => b.supportCount - a.supportCount) }));
 
   const { rules, rejectedNonPositiveLiftCount } = generateRulesFromFrequentItemsets(
-    frequentItemsetsByK, allFrequentMap, itemCounts, N, minConfidence, onlyPositiveLift, nameLookup
+    frequentItemsetsByK, allFrequentMap, itemCounts, W, minConfidence, onlyPositiveLift, nameLookup
   );
   const executionTimeMs = Number((nowMs() - t0).toFixed(3));
   if (testBaskets.length > 0) attachTestValidation(rules, testBaskets);

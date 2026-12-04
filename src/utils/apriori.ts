@@ -40,6 +40,10 @@ export interface AssociationRule {
   consequentSupport: number;
   confidence: number;
   lift: number;
+  leverage?: number;
+  conviction?: number;
+  kulczynski?: number;
+  imbalanceRatio?: number;
   interpretation: string;
   recommendationType: 'STRONG_POSITIVE' | 'MODERATE_POSITIVE' | 'INDEPENDENT' | 'NEGATIVE';
   // Metrik validasi pada 20% data uji kronologis (jika splitMode = 'chronological_80_20')
@@ -70,6 +74,8 @@ export interface AprioriOptions {
   splitMode?: 'all' | 'chronological_80_20';
   maxK?: number;
   minSupportCountOverride?: number;
+  useTimeDecay?: boolean;
+  recencyHalfLifeDays?: number;
 }
 
 export interface AprioriAnalysisResult {
@@ -125,8 +131,32 @@ export interface CrossSellSuggestion {
   lift: number;
   support: number;
   triggeredByNames: string[];
-  strategyType: 'BUNDLING' | 'CROSS_SELLING';
+  strategyType: 'BUNDLING' | 'CROSS_SELLING' | 'COLD_START';
   reason: string;
+  sourceType?: 'APRIORI' | 'COLD_START';
+  estimatedMargin?: number;
+  hasWholesale?: boolean;
+}
+
+export interface ShelfGraphCluster {
+  clusterId: number;
+  anchorId: string;
+  anchorName: string;
+  companions: Array<{ id: string; name: string; lift: number; confidence: number; mutual: boolean }>;
+  cohesionAvgLift: number;
+  edgeCount: number;
+}
+
+export interface BundleProfitAnalysis {
+  normalPrice: number;
+  totalCost: number;
+  normalMargin: number;
+  promoPrice: number;
+  discountAmount: number;
+  netProfit: number;
+  marginPct: number;
+  maxSafeDiscountPct: number;
+  isProfitable: boolean;
 }
 
 export const PUBLISHED_APRIORI_STORAGE_KEY = 'velco_published_apriori_v1';
@@ -162,6 +192,9 @@ function formatShortDate(d?: string): string {
 
 interface PreparedData {
   trainBaskets: string[][];
+  trainWeights: number[];
+  effectiveWeightSum: number;
+  useTimeDecay: boolean;
   testBaskets: string[][];
   nameLookup: Record<string, string>;
   preprocessing: PreprocessingStats;
@@ -177,6 +210,8 @@ export function preprocessTransactions(
 ): PreparedData {
   const excludeSingleItem = options.excludeSingleItem ?? true;
   const splitMode = options.splitMode ?? 'all';
+  const useTimeDecay = Boolean(options.useTimeDecay);
+  const halfLifeDays = Math.max(1, Number(options.recencyHalfLifeDays ?? 30));
   const nameLookup: Record<string, string> = { ...productNameMap };
 
   let voidExcluded = 0;
@@ -251,8 +286,22 @@ export function preprocessTransactions(
       ? `${formatShortDate(testSlice[0].dateStr)} – ${formatShortDate(testSlice[testSlice.length - 1].dateStr)}`
       : undefined;
 
+  let trainWeights = trainSlice.map(() => 1);
+  if (useTimeDecay && trainSlice.length > 0) {
+    const refTime = Math.max(...trainSlice.map(b => b.time), 1);
+    trainWeights = trainSlice.map(b => {
+      if (b.time <= 0 || refTime <= 0) return 1;
+      const ageDays = Math.max(0, (refTime - b.time) / (1000 * 60 * 60 * 24));
+      return Math.exp(-Math.LN2 * (ageDays / halfLifeDays));
+    });
+  }
+  const effectiveWeightSum = trainWeights.reduce((acc, w) => acc + w, 0);
+
   return {
     trainBaskets: trainSlice.map(b => b.items),
+    trainWeights,
+    effectiveWeightSum,
+    useTimeDecay,
     testBaskets: testSlice.map(b => b.items),
     nameLookup,
     preprocessing: {
@@ -384,6 +433,13 @@ function generateRulesFromFrequentItemsets(
             interpretation = `Korelasi Negatif / Jebakan (Lift ${lift.toFixed(2)}x < 1): Meskipun confidence ${(confidence * 100).toFixed(1)}%, produk ${conLabel} dibeli lebih jarang oleh pembeli ${antLabel} dibanding rata-rata toko (${(conSupport * 100).toFixed(1)}%). Ditolak dari rekomendasi kasir.`;
           }
 
+          const leverage = jointSupport - antSupport * conSupport;
+          const conviction = confidence >= 0.9999 ? 99.9 : (1 - conSupport) / Math.max(1e-9, 1 - confidence);
+          const revConf = jointSupport / conSupport;
+          const kulczynski = 0.5 * (confidence + revConf);
+          const irDenom = antSupport + conSupport - jointSupport;
+          const imbalanceRatio = irDenom > 0 ? Math.abs(antSupport - conSupport) / irDenom : 0;
+
           rules.push({
             antecedent: antecedentSorted,
             antecedentNames: antecedentSorted.map(id => nameLookup[id] || id),
@@ -394,6 +450,10 @@ function generateRulesFromFrequentItemsets(
             consequentSupport: conSupport,
             confidence,
             lift,
+            leverage: Number(leverage.toFixed(4)),
+            conviction: Number(Math.min(99.9, Math.max(0, conviction)).toFixed(3)),
+            kulczynski: Number(kulczynski.toFixed(4)),
+            imbalanceRatio: Number(imbalanceRatio.toFixed(4)),
             interpretation,
             recommendationType,
           });
@@ -425,8 +485,9 @@ export function runApriori(
   const maxK = options.maxK ?? 4;
 
   const prepared = preprocessTransactions(transactions, productNameMap, options);
-  const { trainBaskets, testBaskets, nameLookup, preprocessing } = prepared;
+  const { trainBaskets, trainWeights, effectiveWeightSum, useTimeDecay, testBaskets, nameLookup, preprocessing } = prepared;
   const N = trainBaskets.length;
+  const W = effectiveWeightSum > 0 ? effectiveWeightSum : N;
 
   const t0 = nowMs();
 
@@ -447,29 +508,33 @@ export function runApriori(
     };
   }
 
-  const baseCount = Math.max(1, Math.ceil(minSupport * N));
-  const minSupportCount = options.minSupportCountOverride
-    ? Math.max(options.minSupportCountOverride, baseCount)
-    : baseCount;
+  const avgW = W / N;
+  const minSupportCount = useTimeDecay
+    ? Math.max(options.minSupportCountOverride ? options.minSupportCountOverride * avgW : 1e-6, minSupport * W)
+    : (options.minSupportCountOverride
+        ? Math.max(options.minSupportCountOverride, Math.max(1, Math.ceil(minSupport * N)))
+        : Math.max(1, Math.ceil(minSupport * N)));
   const frequentItemsetsByK: { k: number; itemsets: FrequentItemset[] }[] = [];
   const allFrequentMap = new Map<string, FrequentItemset>();
 
   // TAHAP 1: Frequent 1-Itemset (L1)
   const itemCounts = new Map<string, number>();
-  for (const basket of trainBaskets) {
-    for (const item of basket) {
-      itemCounts.set(item, (itemCounts.get(item) || 0) + 1);
+  for (let bIdx = 0; bIdx < trainBaskets.length; bIdx++) {
+    const w = trainWeights[bIdx] ?? 1;
+    for (const item of trainBaskets[bIdx]) {
+      itemCounts.set(item, (itemCounts.get(item) || 0) + w);
     }
   }
 
   const L1: FrequentItemset[] = [];
   for (const [item, count] of itemCounts.entries()) {
-    if (count >= minSupportCount) {
+    if (count + 1e-9 >= minSupportCount) {
+      const sc = useTimeDecay ? Number(count.toFixed(2)) : count;
       const itemset: FrequentItemset = {
         items: [item],
         itemNames: [nameLookup[item] || item],
-        supportCount: count,
-        support: count / N,
+        supportCount: sc,
+        support: count / W,
       };
       L1.push(itemset);
       allFrequentMap.set(item, itemset);
@@ -523,12 +588,13 @@ export function runApriori(
     if (candidates.length === 0) break;
 
     const candidateCounts = new Map<string, number>();
-    for (const basket of trainBaskets) {
-      const basketSet = new Set(basket);
+    for (let bIdx = 0; bIdx < trainBaskets.length; bIdx++) {
+      const w = trainWeights[bIdx] ?? 1;
+      const basketSet = new Set(trainBaskets[bIdx]);
       for (const cand of candidates) {
         if (cand.every(c => basketSet.has(c))) {
           const key = cand.join('|');
-          candidateCounts.set(key, (candidateCounts.get(key) || 0) + 1);
+          candidateCounts.set(key, (candidateCounts.get(key) || 0) + w);
         }
       }
     }
@@ -539,12 +605,13 @@ export function runApriori(
     for (const cand of candidates) {
       const key = cand.join('|');
       const count = candidateCounts.get(key) || 0;
-      if (count >= minSupportCount) {
+      if (count + 1e-9 >= minSupportCount) {
+        const sc = useTimeDecay ? Number(count.toFixed(2)) : count;
         const itemset: FrequentItemset = {
           items: cand,
           itemNames: cand.map(id => nameLookup[id] || id),
-          supportCount: count,
-          support: count / N,
+          supportCount: sc,
+          support: count / W,
         };
         Lk.push(itemset);
         nextPrevFrequent.push(cand);
@@ -567,7 +634,7 @@ export function runApriori(
     frequentItemsetsByK,
     allFrequentMap,
     itemCounts,
-    N,
+    W,
     minConfidence,
     onlyPositiveLift,
     nameLookup
@@ -629,7 +696,7 @@ function buildFPTree(
 
   const headerTable = new Map<string, { count: number; head: FPNode | null }>();
   for (const [item, count] of counts.entries()) {
-    if (count >= minSupportCount) {
+    if (count + 1e-9 >= minSupportCount) {
       headerTable.set(item, { count, head: null });
     }
   }
@@ -731,8 +798,9 @@ export function runFPGrowth(
   const maxK = options.maxK ?? 4;
 
   const prepared = preprocessTransactions(transactions, productNameMap, options);
-  const { trainBaskets, testBaskets, nameLookup, preprocessing } = prepared;
+  const { trainBaskets, trainWeights, effectiveWeightSum, useTimeDecay, testBaskets, nameLookup, preprocessing } = prepared;
   const N = trainBaskets.length;
+  const W = effectiveWeightSum > 0 ? effectiveWeightSum : N;
 
   const t0 = nowMs();
 
@@ -753,16 +821,19 @@ export function runFPGrowth(
     };
   }
 
-  const baseCount = Math.max(1, Math.ceil(minSupport * N));
-  const minSupportCount = options.minSupportCountOverride
-    ? Math.max(options.minSupportCountOverride, baseCount)
-    : baseCount;
-  const weighted = trainBaskets.map(items => ({ items, count: 1 }));
+  const avgW = W / N;
+  const minSupportCount = useTimeDecay
+    ? Math.max(options.minSupportCountOverride ? options.minSupportCountOverride * avgW : 1e-6, minSupport * W)
+    : (options.minSupportCountOverride
+        ? Math.max(options.minSupportCountOverride, Math.max(1, Math.ceil(minSupport * N)))
+        : Math.max(1, Math.ceil(minSupport * N)));
+  const weighted = trainBaskets.map((items, idx) => ({ items, count: trainWeights[idx] ?? 1 }));
 
   const itemCounts = new Map<string, number>();
-  for (const basket of trainBaskets) {
-    for (const item of basket) {
-      itemCounts.set(item, (itemCounts.get(item) || 0) + 1);
+  for (let bIdx = 0; bIdx < trainBaskets.length; bIdx++) {
+    const w = trainWeights[bIdx] ?? 1;
+    for (const item of trainBaskets[bIdx]) {
+      itemCounts.set(item, (itemCounts.get(item) || 0) + w);
     }
   }
 
@@ -775,11 +846,12 @@ export function runFPGrowth(
   const allFrequentMap = new Map<string, FrequentItemset>();
 
   for (const [key, entry] of collected.entries()) {
+    const sc = useTimeDecay ? Number(entry.count.toFixed(2)) : entry.count;
     const fi: FrequentItemset = {
       items: entry.items,
       itemNames: entry.items.map(id => nameLookup[id] || id),
-      supportCount: entry.count,
-      support: entry.count / N,
+      supportCount: sc,
+      support: entry.count / W,
     };
     allFrequentMap.set(key, fi);
     const k = entry.items.length;
@@ -798,7 +870,7 @@ export function runFPGrowth(
     frequentItemsetsByK,
     allFrequentMap,
     itemCounts,
-    N,
+    W,
     minConfidence,
     onlyPositiveLift,
     nameLookup
@@ -924,6 +996,7 @@ export async function fetchServerAssociationAnalysis(params: {
   splitMode: 'all' | 'chronological_80_20';
   onlyPositiveLift: boolean;
   minOccurrences: number;
+  useTimeDecay?: boolean;
 }): Promise<{
   source: string;
   apriori: AprioriAnalysisResult;
@@ -939,6 +1012,7 @@ export async function fetchServerAssociationAnalysis(params: {
       splitMode: params.splitMode,
       onlyPositiveLift: String(params.onlyPositiveLift),
       minOccurrences: String(params.minOccurrences),
+      useTimeDecay: String(Boolean(params.useTimeDecay)),
     });
     const res = await fetch(`/api/analytics/association?${qs.toString()}`, {
       headers: getApiHeaders(),
@@ -1014,12 +1088,20 @@ export function getCrossSellingSuggestions(
   rules: AssociationRule[],
   limit: number = 3,
   stockMap?: Record<string, number>,
-  dismissedProductIds?: Set<string>
+  dismissedProductIds?: Set<string>,
+  options?: {
+    marginMap?: Record<string, number>;
+    prioritizeProfit?: boolean;
+    wholesaleMap?: Record<string, boolean>;
+  }
 ): CrossSellSuggestion[] {
   if (currentCartProductIds.length === 0 || rules.length === 0) return [];
 
   const cartSet = new Set(currentCartProductIds);
   const suggestionsMap = new Map<string, CrossSellSuggestion>();
+  const marginMap = options?.marginMap;
+  const wholesaleMap = options?.wholesaleMap;
+  const prioritizeProfit = Boolean(options?.prioritizeProfit);
 
   for (const rule of rules) {
     if (rule.lift <= 1.0) continue; // Wajib korelasi positif (Lift > 1)
@@ -1036,6 +1118,7 @@ export function getCrossSellingSuggestions(
       if (stockMap && (stockMap[conId] ?? 0) <= 0) continue; // Jangan sarankan barang stok habis
 
       const existing = suggestionsMap.get(conId);
+      const estMargin = marginMap ? Math.max(0, Number(marginMap[conId]) || 0) : undefined;
       if (!existing || rule.confidence > existing.confidence || (rule.confidence === existing.confidence && rule.lift > existing.lift)) {
         suggestionsMap.set(conId, {
           productId: conId,
@@ -1046,6 +1129,9 @@ export function getCrossSellingSuggestions(
           triggeredByNames: rule.antecedentNames,
           strategyType: rule.lift >= 1.5 ? 'BUNDLING' : 'CROSS_SELLING',
           reason: `Karena beli: ${rule.antecedentNames.join(' + ')}`,
+          sourceType: 'APRIORI',
+          estimatedMargin: estMargin,
+          hasWholesale: wholesaleMap ? Boolean(wholesaleMap[conId]) : false,
         });
       }
     }
@@ -1053,8 +1139,200 @@ export function getCrossSellingSuggestions(
 
   return Array.from(suggestionsMap.values())
     .sort((a, b) => {
+      if (prioritizeProfit) {
+        const scoreA = a.confidence * a.lift * (1 + Math.log1p(Math.max(0, a.estimatedMargin || 0) / 1000) * 0.25);
+        const scoreB = b.confidence * b.lift * (1 + Math.log1p(Math.max(0, b.estimatedMargin || 0) / 1000) * 0.25);
+        if (Math.abs(scoreB - scoreA) > 1e-4) return scoreB - scoreA;
+      }
       if (b.confidence !== a.confidence) return b.confidence - a.confidence;
       return b.lift - a.lift;
     })
     .slice(0, limit);
+}
+
+/**
+ * Cold-Start Fallback: Rekomendasi komplementer/populer berbasis kategori saat barang baru di keranjang
+ * belum memiliki aturan Apriori (Lift > 1) yang terbentuk dari data historis.
+ */
+export function getColdStartSuggestions(
+  currentCartProductIds: string[],
+  catalogProducts: Array<{
+    id: string;
+    name: string;
+    category?: string;
+    type?: string;
+    availableStock?: number;
+    stock?: number;
+    wholesalePrice?: number;
+  }>,
+  sales: TransactionInput[],
+  limit: number = 2,
+  stockMap?: Record<string, number>,
+  dismissedProductIds?: Set<string>,
+  marginMap?: Record<string, number>
+): CrossSellSuggestion[] {
+  if (currentCartProductIds.length === 0 || catalogProducts.length === 0) return [];
+  const cartSet = new Set(currentCartProductIds);
+  const cartCategories = new Set(
+    catalogProducts
+      .filter(p => cartSet.has(p.id))
+      .map(p => (p.type || p.category || '').toLowerCase())
+      .filter(Boolean)
+  );
+
+  // Hitung popularitas penjualan produk historis
+  const freqMap = new Map<string, number>();
+  for (const tx of sales) {
+    if (isVoidTransaction(tx) || !tx.items) continue;
+    for (const it of tx.items) {
+      const pid = it.productId || it.name;
+      if (pid) freqMap.set(pid, (freqMap.get(pid) || 0) + 1);
+    }
+  }
+
+  const candidates = catalogProducts.filter(p => {
+    if (cartSet.has(p.id)) return false;
+    if (dismissedProductIds && dismissedProductIds.has(p.id)) return false;
+    const stock = stockMap ? (stockMap[p.id] ?? 0) : (p.availableStock ?? p.stock ?? 0);
+    return stock > 0;
+  });
+
+  candidates.sort((a, b) => {
+    const aCat = (a.type || a.category || '').toLowerCase();
+    const bCat = (b.type || b.category || '').toLowerCase();
+    // Prioritaskan produk populer dari kategori pelengkap/berbeda, lalu frekuensi penjualan, lalu margin
+    const aDiffCat = aCat && cartCategories.size > 0 && !cartCategories.has(aCat) ? 1 : 0;
+    const bDiffCat = bCat && cartCategories.size > 0 && !cartCategories.has(bCat) ? 1 : 0;
+    if (bDiffCat !== aDiffCat) return bDiffCat - aDiffCat;
+    const freqDiff = (freqMap.get(b.id) || 0) - (freqMap.get(a.id) || 0);
+    if (freqDiff !== 0) return freqDiff;
+    return (marginMap?.[b.id] || 0) - (marginMap?.[a.id] || 0);
+  });
+
+  return candidates.slice(0, limit).map(p => {
+    const catName = p.type || p.category || 'Toko';
+    return {
+      productId: p.id,
+      productName: p.name,
+      confidence: 0,
+      lift: 1,
+      support: 0,
+      triggeredByNames: [],
+      strategyType: 'COLD_START',
+      sourceType: 'COLD_START',
+      reason: `Cold-Start: Produk populer kategori ${catName}`,
+      estimatedMargin: marginMap ? Math.max(0, Number(marginMap[p.id]) || 0) : undefined,
+      hasWholesale: Number(p.wholesalePrice) > 0,
+    };
+  });
+}
+
+/**
+ * Graph Co-Occurrence Clustering untuk Penataan Etalase & Rak Berdampingan:
+ * Mengelompokkan pasangan berkorelasi kuat (Lift > 1) menjadi zona rak yang saling terkait
+ * beserta skor kohesi graf rata-rata (avgLift) & penanda korelasi dua arah (mutual).
+ */
+export function buildShelfGraphClusters(rules: AssociationRule[], limit: number = 8): ShelfGraphCluster[] {
+  const positiveRules = rules.filter(r => r.lift > 1.0 && r.antecedent.length > 0 && r.consequent.length > 0);
+  if (positiveRules.length === 0) return [];
+
+  const nameLookup: Record<string, string> = {};
+  const edgeMap = new Map<string, Map<string, { lift: number; confidence: number }>>();
+  const directedSet = new Set<string>();
+
+  for (const r of positiveRules) {
+    const a = r.antecedent[0];
+    if (r.antecedentNames[0]) nameLookup[a] = r.antecedentNames[0];
+    if (!edgeMap.has(a)) edgeMap.set(a, new Map());
+
+    for (let i = 0; i < r.consequent.length; i++) {
+      const b = r.consequent[i];
+      if (a === b) continue;
+      if (r.consequentNames[i]) nameLookup[b] = r.consequentNames[i];
+      directedSet.add(`${a}->${b}`);
+
+      const cur = edgeMap.get(a)!.get(b);
+      if (!cur || r.lift > cur.lift) {
+        edgeMap.get(a)!.set(b, { lift: r.lift, confidence: r.confidence });
+      }
+      if (!edgeMap.has(b)) edgeMap.set(b, new Map());
+      const rev = edgeMap.get(b)!.get(a);
+      if (!rev || r.lift > rev.lift) {
+        edgeMap.get(b)!.set(a, { lift: r.lift, confidence: r.confidence });
+      }
+    }
+  }
+
+  // Urutkan node jangkar berdasarkan skor sentralitas graf berbobot (jumlah edge * rata-rata Lift)
+  const anchors = Array.from(edgeMap.entries())
+    .map(([anchorId, nbrs]) => {
+      const list = Array.from(nbrs.entries()).map(([id, meta]) => ({
+        id,
+        name: nameLookup[id] || id,
+        lift: meta.lift,
+        confidence: meta.confidence,
+        mutual: directedSet.has(`${anchorId}->${id}`) && directedSet.has(`${id}->${anchorId}`),
+      }));
+      list.sort((x, y) => (y.lift * (y.mutual ? 1.15 : 1)) - (x.lift * (x.mutual ? 1.15 : 1)));
+      const cohesionAvgLift = list.length > 0 ? list.reduce((s, c) => s + c.lift, 0) / list.length : 0;
+      const graphScore = cohesionAvgLift * (1 + Math.min(list.length, 4) * 0.25);
+      return { anchorId, list, cohesionAvgLift, graphScore };
+    })
+    .filter(x => x.list.length > 0)
+    .sort((a, b) => b.graphScore - a.graphScore);
+
+  const clusters: ShelfGraphCluster[] = [];
+  const seenSignatures = new Set<string>();
+
+  for (const item of anchors) {
+    const topCompanions = item.list.slice(0, 4);
+    const sig = [item.anchorId, ...topCompanions.map(c => c.id)].sort().join('|');
+    if (seenSignatures.has(sig)) continue;
+    seenSignatures.add(sig);
+
+    clusters.push({
+      clusterId: clusters.length + 1,
+      anchorId: item.anchorId,
+      anchorName: nameLookup[item.anchorId] || item.anchorId,
+      companions: topCompanions,
+      cohesionAvgLift: Number(item.cohesionAvgLift.toFixed(2)),
+      edgeCount: item.list.length,
+    });
+    if (clusters.length >= limit) break;
+  }
+
+  return clusters;
+}
+
+/**
+ * Analisis Profitabilitas & Batas Aman Diskon Anti-Rugi untuk Paket Bundling Promo
+ */
+export function analyzeBundleProfitability(
+  itemIds: string[],
+  priceMap: Record<string, number>,
+  costMap: Record<string, number>,
+  discountPct: number
+): BundleProfitAnalysis {
+  const normalPrice = itemIds.reduce((sum, id) => sum + (Number(priceMap[id]) || 0), 0);
+  const totalCost = itemIds.reduce((sum, id) => sum + (Number(costMap[id]) || 0), 0);
+  const normalMargin = normalPrice - totalCost;
+  const discountAmount = Math.round((normalPrice * discountPct) / 100);
+  const promoPrice = Math.max(0, normalPrice - discountAmount);
+  const netProfit = promoPrice - totalCost;
+  const marginPct = promoPrice > 0 ? (netProfit / promoPrice) * 100 : 0;
+  const maxSafeDiscountPct = normalPrice > 0 && normalMargin > 0
+    ? Math.floor((normalMargin / normalPrice) * 100)
+    : 0;
+
+  return {
+    normalPrice,
+    totalCost,
+    normalMargin,
+    promoPrice,
+    discountAmount,
+    netProfit,
+    marginPct: Number(marginPct.toFixed(1)),
+    maxSafeDiscountPct,
+    isProfitable: totalCost === 0 || netProfit > 0,
+  };
 }

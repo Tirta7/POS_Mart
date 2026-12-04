@@ -36,6 +36,7 @@ import { getSocket } from './utils/socket';
 import {
   runApriori,
   getCrossSellingSuggestions,
+  getColdStartSuggestions,
   loadPublishedAprioriConfig,
   savePublishedAprioriConfig,
   fetchPublishedAprioriFromServer,
@@ -678,6 +679,7 @@ function App() {
   const [aiAdoptedProductIds, setAiAdoptedProductIds] = useState<string[]>([]);
   const [showAllSuggestions, setShowAllSuggestions] = useState<boolean>(false);
   const [aiCardCollapsed, setAiCardCollapsed] = useState<boolean>(false);
+  const [prioritizeProfit, setPrioritizeProfit] = useState<boolean>(false);
 
   useEffect(() => {
     const onRulesUpdated = (e: Event) => {
@@ -746,37 +748,49 @@ function App() {
     return res.rules.filter(r => r.lift > 1.0);
   }, [publishedApriori, sales, storeProducts]);
 
-  // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (ambil hingga 8 terkuat)
-  const { cashierSuggestions, cashierStockMap, recommendedProductMap } = useMemo(() => {
+  // Rekomendasi Cross-Selling berbasis Apriori (+ Profit-Weighted Ranking & Cold-Start Fallback)
+  const { cashierSuggestions, cashierStockMap, recommendedProductMap, isColdStartMode } = useMemo(() => {
     const stockMap: Record<string, number> = {};
+    const marginMap: Record<string, number> = {};
+    const wholesaleMap: Record<string, boolean> = {};
     for (const p of PRODUCTS) {
       stockMap[p.id] = p.variants && p.variants.length > 0
         ? p.variants.reduce((sum, v) => sum + Math.max(0, Number(v.availableStock) || 0), 0)
         : Math.max(0, Number(p.availableStock) || 0);
+      marginMap[p.id] = Math.max(0, (Number(p.price) || 0) - (Number(p.purchasePrice) || 0));
+      wholesaleMap[p.id] = Number(p.wholesalePrice) > 0;
     }
-    if (cart.length === 0 || aprioriRules.length === 0) {
+    if (cart.length === 0) {
       return {
         cashierSuggestions: [] as CrossSellSuggestion[],
         cashierStockMap: stockMap,
         recommendedProductMap: new Map<string, CrossSellSuggestion>(),
+        isColdStartMode: false,
       };
     }
     const cartProductIds = cart.map(i => String(i.id));
-    const list = getCrossSellingSuggestions(
-      cartProductIds,
-      aprioriRules,
-      8,
-      stockMap,
-      new Set(dismissedSuggestionIds)
-    );
+    const dismissedSet = new Set(dismissedSuggestionIds);
+    let list = aprioriRules.length > 0
+      ? getCrossSellingSuggestions(cartProductIds, aprioriRules, 8, stockMap, dismissedSet, {
+          marginMap,
+          prioritizeProfit,
+          wholesaleMap,
+        })
+      : [];
+    let coldStart = false;
+    if (list.length === 0) {
+      list = getColdStartSuggestions(cartProductIds, PRODUCTS, sales, 2, stockMap, dismissedSet, marginMap);
+      coldStart = list.length > 0;
+    }
     const recMap = new Map<string, CrossSellSuggestion>();
     for (const item of list) recMap.set(item.productId, item);
     return {
       cashierSuggestions: list,
       cashierStockMap: stockMap,
       recommendedProductMap: recMap,
+      isColdStartMode: coldStart,
     };
-  }, [cart, aprioriRules, PRODUCTS, dismissedSuggestionIds]);
+  }, [cart, aprioriRules, PRODUCTS, sales, dismissedSuggestionIds, prioritizeProfit]);
 
   // Synchronize state with Customer Facing Display (CFD) in real-time
   const emitCfdState = useCallback((override?: any) => {
@@ -2308,7 +2322,11 @@ function App() {
                       className="product-badge"
                       title={aiRec.reason}
                       style={{
-                        background: aiRec.strategyType === 'BUNDLING' ? '#7c3aed' : '#d97706',
+                        background: aiRec.sourceType === 'COLD_START'
+                          ? '#0284c7'
+                          : aiRec.strategyType === 'BUNDLING'
+                          ? '#7c3aed'
+                          : '#d97706',
                         color: '#ffffff',
                         fontSize: '10px',
                         fontWeight: 800,
@@ -2318,7 +2336,9 @@ function App() {
                         zIndex: 3
                       }}
                     >
-                      ★ Saran AI {(aiRec.confidence * 100).toFixed(0)}%
+                      {aiRec.sourceType === 'COLD_START'
+                        ? '★ Populer Sekategori'
+                        : `★ Saran AI ${(aiRec.confidence * 100).toFixed(0)}%`}
                     </div>
                   ) : product.tag && (
                     <div className={`product-badge ${product.tagColor === 'promo' ? 'promo' : ''}`}>
@@ -2613,7 +2633,22 @@ function App() {
                       {aiCardCollapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                     </button>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                      {!isColdStartMode && !aiCardCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => setPrioritizeProfit(prev => !prev)}
+                          title="Prioritaskan saran dengan kontribusi laba (margin) lebih besar"
+                          style={{
+                            background: prioritizeProfit ? '#15803d' : '#ffffff',
+                            color: prioritizeProfit ? '#ffffff' : '#475569',
+                            border: '1px solid', borderColor: prioritizeProfit ? '#15803d' : '#cbd5e1',
+                            borderRadius: '5px', padding: '1px 6px', fontSize: '9.5px', fontWeight: 800, cursor: 'pointer'
+                          }}
+                        >
+                          {prioritizeProfit ? '★ Laba ON' : 'Utamakan Laba'}
+                        </button>
+                      )}
                       {hiddenCount > 0 && !aiCardCollapsed && (
                         <button
                           type="button"
@@ -2626,8 +2661,12 @@ function App() {
                           {showAllSuggestions ? 'Ringkas (2)' : `Lihat ${cashierSuggestions.length}`}
                         </button>
                       )}
-                      <span style={{ fontSize: '9.5px', background: publishedApriori?.syncedFromServer ? '#0f172a' : '#f59e0b', color: '#ffffff', fontWeight: 700, padding: '1px 6px', borderRadius: '4px' }}>
-                        {publishedApriori?.syncedFromServer ? 'Apriori • Synced' : 'Apriori'}
+                      <span style={{
+                        fontSize: '9.5px',
+                        background: isColdStartMode ? '#0284c7' : publishedApriori?.syncedFromServer ? '#0f172a' : '#f59e0b',
+                        color: '#ffffff', fontWeight: 700, padding: '1px 6px', borderRadius: '4px'
+                      }}>
+                        {isColdStartMode ? 'Cold-Start' : publishedApriori?.syncedFromServer ? 'Apriori • Synced' : 'Apriori'}
                       </span>
                     </div>
                   </div>
@@ -2645,6 +2684,7 @@ function App() {
                           if (!matchedProd) return null;
                           const remStock = cashierStockMap[sug.productId] ?? matchedProd.availableStock ?? 0;
                           const isBundle = sug.strategyType === 'BUNDLING';
+                          const isCold = sug.sourceType === 'COLD_START';
                           return (
                             <div key={sug.productId} style={{
                               display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -2655,11 +2695,11 @@ function App() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '2px' }}>
                                   <span style={{
                                     fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
-                                    background: isBundle ? '#f3e8ff' : '#dcfce7',
-                                    color: isBundle ? '#6b21a8' : '#166534',
+                                    background: isCold ? '#e0f2fe' : isBundle ? '#f3e8ff' : '#dcfce7',
+                                    color: isCold ? '#0369a1' : isBundle ? '#6b21a8' : '#166534',
                                     whiteSpace: 'nowrap', flexShrink: 0
                                   }}>
-                                    {isBundle ? 'Bundling' : 'Cross-Sell'}
+                                    {isCold ? 'Populer' : isBundle ? 'Bundling' : 'Cross-Sell'}
                                   </span>
                                   <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                     {matchedProd.name}
@@ -2670,8 +2710,22 @@ function App() {
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
                                   <span>{formatIDR(matchedProd.price)}</span>
-                                  <span>• Conf {(sug.confidence * 100).toFixed(0)}%</span>
-                                  <span>• Lift {sug.lift.toFixed(2)}x</span>
+                                  {!isCold && (
+                                    <>
+                                      <span>• Conf {(sug.confidence * 100).toFixed(0)}%</span>
+                                      <span>• Lift {sug.lift.toFixed(2)}x</span>
+                                    </>
+                                  )}
+                                  {orderType === 'TAKEAWAY' && sug.hasWholesale && (
+                                    <span style={{ fontSize: '9.5px', fontWeight: 800, background: '#ede9fe', color: '#6d28d9', padding: '0 4px', borderRadius: '3px' }}>
+                                      Grosir
+                                    </span>
+                                  )}
+                                  {prioritizeProfit && (sug.estimatedMargin || 0) > 0 && (
+                                    <span style={{ fontSize: '9.5px', fontWeight: 800, color: '#15803d' }}>
+                                      • Laba +{formatIDR(sug.estimatedMargin || 0)}
+                                    </span>
+                                  )}
                                   <span style={{
                                     fontSize: '9.5px', fontWeight: 700, padding: '0px 5px', borderRadius: '4px',
                                     background: remStock <= 3 ? '#fee2e2' : '#f0fdf4',
@@ -2685,8 +2739,10 @@ function App() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setAiAdoptedProductIds(prev => prev.includes(matchedProd.id) ? prev : [...prev, matchedProd.id]);
-                                    trackAprioriAdoption({ addedIncrement: 1 });
+                                    if (!isCold) {
+                                      setAiAdoptedProductIds(prev => prev.includes(matchedProd.id) ? prev : [...prev, matchedProd.id]);
+                                      trackAprioriAdoption({ addedIncrement: 1 });
+                                    }
                                     handleProductClick(matchedProd);
                                   }}
                                   style={{

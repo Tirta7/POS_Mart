@@ -9,11 +9,14 @@ import {
   fetchServerAssociationAnalysis,
   publishAprioriToServer,
   getCrossSellingSuggestions,
+  buildShelfGraphClusters,
+  analyzeBundleProfitability,
   type AssociationRule,
   type AprioriAnalysisResult,
   type BenchmarkComparisonResult,
   type PublishedAprioriConfig,
   type AdoptionStats,
+  type ShelfGraphCluster,
 } from '../utils/apriori';
 import { getSocket } from '../utils/socket';
 import {
@@ -49,6 +52,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const [splitMode, setSplitMode] = useState<'all' | 'chronological_80_20'>('chronological_80_20');
   const [onlyPositiveLift, setOnlyPositiveLift] = useState<boolean>(true);
   const [minTwoOccurrences, setMinTwoOccurrences] = useState<boolean>(true);
+  const [useTimeDecay, setUseTimeDecay] = useState<boolean>(false);
   const [showParameters, setShowParameters] = useState<boolean>(true);
 
   // Navigation State (5 Tab: Rules, Etalase & Bundling, Tahapan, Benchmark FP-Growth, Simulator Kasir)
@@ -92,17 +96,19 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const [adoptionStats, setAdoptionStats] = useState<AdoptionStats>({ addedCount: 0, checkedOutCount: 0 });
   const [serverRefreshTick, setServerRefreshTick] = useState<number>(0);
 
-  // Mapping lookup nama, stok & harga produk induk
-  const { productNameMap, productStockMap, productPriceMap } = useMemo(() => {
+  // Mapping lookup nama, stok, harga jual & harga modal produk induk
+  const { productNameMap, productStockMap, productPriceMap, productCostMap } = useMemo(() => {
     const nameMap: Record<string, string> = {};
     const stockMap: Record<string, number> = {};
     const priceMap: Record<string, number> = {};
+    const costMap: Record<string, number> = {};
     for (const p of products) {
       nameMap[p.id] = p.name;
       stockMap[p.id] = getProductTotalStock(p);
       priceMap[p.id] = Number(p.sellingPrice || p.variants?.[0]?.sellingPrice) || 0;
+      costMap[p.id] = Number(p.purchasePrice || p.variants?.[0]?.purchasePrice) || 0;
     }
-    return { productNameMap: nameMap, productStockMap: stockMap, productPriceMap: priceMap };
+    return { productNameMap: nameMap, productStockMap: stockMap, productPriceMap: priceMap, productCostMap: costMap };
   }, [products]);
 
   // Fetch analitik langsung dari Backend Node.js + PostgreSQL (/api/analytics/association)
@@ -117,6 +123,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
         splitMode,
         onlyPositiveLift,
         minOccurrences: minTwoOccurrences ? 2 : 1,
+        useTimeDecay,
       });
       if (!active) return;
       setIsLoadingServer(false);
@@ -147,7 +154,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [minSupportPct, minConfidencePct, timeFilter, splitMode, onlyPositiveLift, minTwoOccurrences, serverRefreshTick, sales.length]);
+  }, [minSupportPct, minConfidencePct, timeFilter, splitMode, onlyPositiveLift, minTwoOccurrences, useTimeDecay, serverRefreshTick, sales.length]);
 
   // Listen real-time Socket.IO events (checkout baru, rules dipublikasikan, adopsi kasir AI)
   useEffect(() => {
@@ -190,8 +197,10 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       onlyPositiveLift,
       splitMode,
       minSupportCountOverride: minTwoOccurrences ? 2 : 1,
+      useTimeDecay,
+      recencyHalfLifeDays: 30,
     });
-  }, [filteredSales, minSupportPct, minConfidencePct, productNameMap, onlyPositiveLift, splitMode, minTwoOccurrences]);
+  }, [filteredSales, minSupportPct, minConfidencePct, productNameMap, onlyPositiveLift, splitMode, minTwoOccurrences, useTimeDecay]);
 
   // Prioritaskan hasil Server PostgreSQL (Gambar III.3), fallback otomatis ke client jika offline
   const aprioriResult: AprioriAnalysisResult = serverAnalysis?.apriori ?? clientAprioriResult;
@@ -205,8 +214,10 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       onlyPositiveLift: true,
       splitMode,
       minSupportCountOverride: minTwoOccurrences ? 2 : 1,
+      useTimeDecay,
+      recencyHalfLifeDays: 30,
     });
-  }, [activeSubTab, filteredSales, minSupportPct, minConfidencePct, productNameMap, splitMode, minTwoOccurrences]);
+  }, [activeSubTab, filteredSales, minSupportPct, minConfidencePct, productNameMap, splitMode, minTwoOccurrences, useTimeDecay]);
 
   // Uji variasi parameter otomatis (Min. Support 2%, 4%, 6%, 8%, 10% sesuai Tabel III.2–III.4)
   const sensitivitySweep: BenchmarkComparisonResult[] = useMemo(() => {
@@ -216,8 +227,10 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       onlyPositiveLift: true,
       splitMode,
       minSupportCountOverride: minTwoOccurrences ? 2 : 1,
+      useTimeDecay,
+      recencyHalfLifeDays: 30,
     });
-  }, [activeSubTab, filteredSales, minConfidencePct, productNameMap, splitMode, minTwoOccurrences]);
+  }, [activeSubTab, filteredSales, minConfidencePct, productNameMap, splitMode, minTwoOccurrences, useTimeDecay]);
 
   // Filter & Sort Aturan
   const processedRules = useMemo(() => {
@@ -286,6 +299,10 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       'Support P(A∪B)': (rule.support * 100).toFixed(2) + '%',
       'Confidence P(B|A)': (rule.confidence * 100).toFixed(2) + '%',
       'Lift Ratio': rule.lift.toFixed(3),
+      'Leverage': rule.leverage !== undefined ? rule.leverage.toFixed(4) : '-',
+      'Conviction': rule.conviction !== undefined ? rule.conviction.toFixed(3) : '-',
+      'Kulczynski': rule.kulczynski !== undefined ? rule.kulczynski.toFixed(3) : '-',
+      'Imbalance Ratio': rule.imbalanceRatio !== undefined ? rule.imbalanceRatio.toFixed(3) : '-',
       'Kategori Korelasi':
         rule.recommendationType === 'STRONG_POSITIVE'
           ? 'Sangat Kuat (Lift ≥ 1.5)'
@@ -351,43 +368,12 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const prep = aprioriResult.preprocessing;
 
   // Data Olahan Tab "Etalase & Bundling":
-  // 1) Kelompokkan Zona Penataan Rak Berdampingan berdasarkan produk jangkar ber-Lift tertinggi
-  const shelfClusters = useMemo(() => {
-    const anchorMap = new Map<string, {
-      anchorId: string;
-      anchorName: string;
-      companions: Array<{ id: string; name: string; lift: number; confidence: number }>;
-    }>();
-
-    const sorted = [...validPositiveRules].sort((a, b) => b.lift - a.lift);
-    for (const rule of sorted) {
-      if (rule.antecedent.length === 0 || rule.consequent.length === 0) continue;
-      const anchorId = rule.antecedent[0];
-      const anchorName = rule.antecedentNames[0] || anchorId;
-      if (!anchorMap.has(anchorId)) {
-        anchorMap.set(anchorId, { anchorId, anchorName, companions: [] });
-      }
-      const entry = anchorMap.get(anchorId)!;
-      for (let i = 0; i < rule.consequent.length; i++) {
-        const cId = rule.consequent[i];
-        const cName = rule.consequentNames[i] || cId;
-        if (cId !== anchorId && !entry.companions.some(c => c.id === cId)) {
-          entry.companions.push({
-            id: cId,
-            name: cName,
-            lift: rule.lift,
-            confidence: rule.confidence,
-          });
-        }
-      }
-    }
-
-    return Array.from(anchorMap.values())
-      .filter(c => c.companions.length > 0)
-      .slice(0, 8);
+  // 1) Graph Co-Occurrence Clustering untuk penataan etalase & rak berdampingan (avgLift kohesi graf)
+  const shelfClusters: ShelfGraphCluster[] = useMemo(() => {
+    return buildShelfGraphClusters(validPositiveRules, 8);
   }, [validPositiveRules]);
 
-  // 2) Rancangan Paket Bundling Promo dengan harga riil produk + diskon bundling
+  // 2) Rancangan Paket Bundling Promo + Analisis Profitabilitas Margin & Batas Aman Diskon
   const bundlingPackages = useMemo(() => {
     const candidates = [...validPositiveRules]
       .sort((a, b) => (b.lift * b.confidence) - (a.lift * a.confidence))
@@ -396,21 +382,17 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     return candidates.map((rule, idx) => {
       const itemIds = Array.from(new Set([...rule.antecedent, ...rule.consequent]));
       const itemNames = itemIds.map(id => productNameMap[id] || id);
-      const normalPrice = itemIds.reduce((sum, id) => sum + (productPriceMap[id] || 0), 0);
-      const discountAmount = Math.round((normalPrice * bundleDiscountPct) / 100);
-      const promoPrice = Math.max(0, normalPrice - discountAmount);
+      const profit = analyzeBundleProfitability(itemIds, productPriceMap, productCostMap, bundleDiscountPct);
       const allInStock = itemIds.every(id => (productStockMap[id] ?? 0) > 0);
       return {
         idx,
         rule,
         itemNames,
-        normalPrice,
-        discountAmount,
-        promoPrice,
+        ...profit,
         allInStock,
       };
     });
-  }, [validPositiveRules, productNameMap, productPriceMap, productStockMap, bundleDiscountPct]);
+  }, [validPositiveRules, productNameMap, productPriceMap, productCostMap, productStockMap, bundleDiscountPct]);
 
   const adoptionConversionPct = adoptionStats.addedCount > 0
     ? Math.round((adoptionStats.checkedOutCount / adoptionStats.addedCount) * 100)
@@ -837,6 +819,22 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                   style={{ accentColor: '#16a34a', width: '14px', height: '14px', cursor: 'pointer' }}
                 />
                 <span>Wajib Lift &gt; 1 (Pers. II.3)</span>
+              </label>
+
+              <label style={{
+                display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer',
+                background: useTimeDecay ? '#faf5ff' : '#f8fafc',
+                border: '1px solid', borderColor: useTimeDecay ? '#c4b5fd' : '#cbd5e1',
+                padding: '7px 10px', borderRadius: '10px', fontSize: '11.5px', fontWeight: 800,
+                color: useTimeDecay ? '#6d28d9' : '#475569', whiteSpace: 'nowrap'
+              }} title="Pembobotan eksponensial (half-life 30 hari) agar transaksi terbaru lebih diprioritaskan">
+                <input
+                  type="checkbox"
+                  checked={useTimeDecay}
+                  onChange={(e) => setUseTimeDecay(e.target.checked)}
+                  style={{ accentColor: '#7c3aed', width: '14px', height: '14px', cursor: 'pointer' }}
+                />
+                <span>Tren Terbaru</span>
               </label>
             </div>
           </div>
@@ -1364,17 +1362,17 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                                   Zona Rak #{idx + 1}: <span style={{ color: '#dc2626' }}>{cluster.anchorName}</span>
                                 </span>
                                 <span style={{ fontSize: '10px', fontWeight: 700, background: '#fee2e2', color: '#b91c1c', padding: '2px 7px', borderRadius: '999px', flexShrink: 0 }}>
-                                  Jangkar Utama
+                                  Kohesi {cluster.cohesionAvgLift.toFixed(2)}x
                                 </span>
                               </div>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center' }}>
                                 <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>Dekatkan dengan:</span>
-                                {cluster.companions.slice(0, 4).map(comp => (
+                                {cluster.companions.map(comp => (
                                   <span key={comp.id} style={{
                                     fontSize: '11px', fontWeight: 700, background: '#ecfdf5', color: '#047857',
                                     border: '1px solid #a7f3d0', padding: '2px 8px', borderRadius: '6px'
                                   }}>
-                                    {comp.name} ({comp.lift.toFixed(2)}x)
+                                    {comp.mutual ? '↔ ' : ''}{comp.name} ({comp.lift.toFixed(2)}x)
                                   </span>
                                 ))}
                               </div>
@@ -1469,6 +1467,16 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                                 <div style={{ fontSize: '15px', fontWeight: 900, color: '#7c3aed' }}>
                                   {formatIDR(pkg.promoPrice)}
                                 </div>
+                                {pkg.totalCost > 0 && (
+                                  <div style={{
+                                    fontSize: '10px', fontWeight: 800, marginTop: '2px',
+                                    color: pkg.isProfitable ? '#15803d' : '#dc2626'
+                                  }}>
+                                    {pkg.isProfitable
+                                      ? `Laba Paket: +${formatIDR(pkg.netProfit)} (${pkg.marginPct}%)`
+                                      : `⚠ Margin Minus! Aman max ${pkg.maxSafeDiscountPct}%`}
+                                  </div>
+                                )}
                               </div>
                               <button
                                 type="button"
@@ -2104,6 +2112,39 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                     <span>
                       <b>Catatan Sampel Kecil ({xyCount} kemunculan):</b> Aturan ini terbentuk dari 1 keranjang pada data latih sehingga <i>Confidence</i> 100% masih bersifat awal. Aktifkan filter <b>&quot;Min. ≥ 2× Beli&quot;</b> saat transaksi multi-item sudah mencukupi.
                     </span>
+                  </div>
+                )}
+
+                {/* Metrik Evaluasi Lanjutan Anti-Bias (Leverage, Conviction, Kulczynski & IR) */}
+                {(selectedRule.leverage !== undefined || selectedRule.conviction !== undefined) && (
+                  <div style={{
+                    background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
+                    padding: '10px 12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px'
+                  }}>
+                    <div>
+                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>LEVERAGE</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
+                        {selectedRule.leverage !== undefined ? `${(selectedRule.leverage * 100).toFixed(2)}%` : '-'}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>CONVICTION</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#7c3aed' }}>
+                        {selectedRule.conviction !== undefined ? `${selectedRule.conviction.toFixed(2)}x` : '-'}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>KULCZYNSKI</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#0284c7' }}>
+                        {selectedRule.kulczynski !== undefined ? `${(selectedRule.kulczynski * 100).toFixed(1)}%` : '-'}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>IMBALANCE (IR)</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#b45309' }}>
+                        {selectedRule.imbalanceRatio !== undefined ? selectedRule.imbalanceRatio.toFixed(2) : '-'}
+                      </div>
+                    </div>
                   </div>
                 )}
 
