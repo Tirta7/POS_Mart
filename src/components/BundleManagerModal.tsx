@@ -50,6 +50,7 @@ export const BundleManagerModal: React.FC<Props> = ({
   const [source, setSource] = useState<'AI_APRIORI' | 'MANUAL'>('MANUAL');
   const [aiLift, setAiLift] = useState<number | undefined>(undefined);
   const [prodSearch, setProdSearch] = useState<string>('');
+  const [prodCategory, setProdCategory] = useState<string>('all');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -99,6 +100,7 @@ export const BundleManagerModal: React.FC<Props> = ({
     setSource('MANUAL');
     setAiLift(undefined);
     setProdSearch('');
+    setProdCategory('all');
   };
 
   const liveMetrics = useMemo(() => {
@@ -237,9 +239,25 @@ export const BundleManagerModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
-  const filteredCatalog = activeProducts.filter(
-    p => !prodSearch.trim() || p.name.toLowerCase().includes(prodSearch.toLowerCase()) || (p.sku || '').toLowerCase().includes(prodSearch.toLowerCase())
-  );
+  const catalogCategories = Array.from(
+    new Set(activeProducts.map(p => p.category).filter(Boolean))
+  ).sort();
+
+  const q = prodSearch.trim().toLowerCase();
+  const filteredCatalog = activeProducts.filter(p => {
+    if (prodCategory !== 'all' && p.category !== prodCategory) return false;
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q) ||
+      (p.barcode || '').toLowerCase().includes(q)
+    );
+  });
+
+  const getStock = (p: Product): number =>
+    p.variants && p.variants.length > 0
+      ? p.variants.reduce((s, v) => s + Math.max(0, (Number(v.stock) || 0) - (Number(v.reserved) || 0)), 0)
+      : Math.max(0, (Number(p.stock) || 0) - (Number(p.reserved) || 0));
 
   return (
     <div
@@ -337,52 +355,129 @@ export const BundleManagerModal: React.FC<Props> = ({
                 />
               </div>
 
-              {/* Product Selector */}
+              {/* Product Selector (List View + Filter Kategori, nyaman untuk ratusan item) */}
               <div>
-                <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                  Pilih Produk Komponen ({items.length} terpilih):
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                    Pilih Produk Komponen ({items.length} terpilih)
+                  </span>
+                  <span style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 600 }}>
+                    {filteredCatalog.length} dari {activeProducts.length} produk
+                  </span>
                 </div>
+
                 <div style={{ position: 'relative', marginBottom: '6px' }}>
                   <Search size={13} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                   <input
                     type="text"
                     value={prodSearch}
                     onChange={e => setProdSearch(e.target.value)}
-                    placeholder="Cari nama produk untuk dimasukkan ke paket..."
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (filteredCatalog.length > 0) {
+                          handleAddComponent(filteredCatalog[0]);
+                          setProdSearch('');
+                        }
+                      }
+                    }}
+                    placeholder="Cari nama / SKU / barcode, tekan Enter untuk tambah..."
                     style={{
-                      width: '100%', padding: '6px 10px 6px 28px', borderRadius: '8px',
+                      width: '100%', padding: '7px 30px 7px 28px', borderRadius: '8px',
                       border: '1px solid #cbd5e1', fontSize: '12px', background: '#ffffff'
                     }}
                   />
+                  {prodSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setProdSearch('')}
+                      style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '2px', display: 'flex' }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
                 </div>
+
+                {catalogCategories.length > 1 && (
+                  <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '5px', marginBottom: '2px' }}>
+                    {['all', ...catalogCategories].map(cat => {
+                      const active = prodCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setProdCategory(cat)}
+                          style={{
+                            flexShrink: 0, border: '1px solid', borderColor: active ? '#7c3aed' : '#e2e8f0',
+                            background: active ? '#7c3aed' : '#ffffff', color: active ? '#ffffff' : '#475569',
+                            fontSize: '10.5px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', cursor: 'pointer'
+                          }}
+                        >
+                          {cat === 'all' ? 'Semua' : cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div style={{
-                  maxHeight: '118px', overflowY: 'auto', background: '#ffffff',
-                  border: '1px solid #e2e8f0', borderRadius: '9px', padding: '6px',
-                  display: 'flex', flexWrap: 'wrap', gap: '5px'
+                  maxHeight: '230px', overflowY: 'auto', background: '#ffffff',
+                  border: '1px solid #e2e8f0', borderRadius: '9px'
                 }}>
-                  {filteredCatalog.slice(0, 30).map(p => {
-                    const price = Number(p.sellingPrice || p.variants?.[0]?.sellingPrice) || 0;
-                    const inBundle = items.find(i => i.productId === p.id);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => handleAddComponent(p)}
-                        style={{
-                          border: '1px solid',
-                          borderColor: inBundle ? '#7c3aed' : '#cbd5e1',
-                          background: inBundle ? '#f3e8ff' : '#f8fafc',
-                          color: inBundle ? '#5b21b6' : '#334155',
-                          borderRadius: '7px', padding: '4px 8px', fontSize: '11px', fontWeight: 700,
-                          cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px'
-                        }}
-                      >
-                        <Plus size={11} />
-                        <span>{p.name}</span>
-                        <span style={{ opacity: 0.7, fontSize: '10px' }}>({formatIDR(price)})</span>
-                      </button>
-                    );
-                  })}
+                  {filteredCatalog.length === 0 ? (
+                    <div style={{ padding: '20px', textAlign: 'center', fontSize: '11.5px', color: '#94a3b8' }}>
+                      Produk tidak ditemukan.
+                    </div>
+                  ) : (
+                    filteredCatalog.map((p, idx) => {
+                      const price = Number(p.sellingPrice || p.variants?.[0]?.sellingPrice) || 0;
+                      const stock = getStock(p);
+                      const inBundle = items.find(i => i.productId === p.id);
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={() => handleAddComponent(p)}
+                          style={{
+                            display: 'flex', alignItems: 'center', gap: '8px',
+                            padding: '7px 10px', cursor: 'pointer',
+                            borderBottom: idx < filteredCatalog.length - 1 ? '1px solid #f1f5f9' : 'none',
+                            background: inBundle ? '#faf5ff' : '#ffffff',
+                            transition: 'background 0.12s'
+                          }}
+                          onMouseEnter={e => { if (!inBundle) e.currentTarget.style.background = '#f8fafc'; }}
+                          onMouseLeave={e => { e.currentTarget.style.background = inBundle ? '#faf5ff' : '#ffffff'; }}
+                        >
+                          <div style={{
+                            width: '20px', height: '20px', borderRadius: '6px', flexShrink: 0,
+                            border: '1.5px solid', borderColor: inBundle ? '#7c3aed' : '#cbd5e1',
+                            background: inBundle ? '#7c3aed' : '#ffffff',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            color: '#ffffff', fontSize: '10px', fontWeight: 800
+                          }}>
+                            {inBundle ? inBundle.qty : ''}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{
+                              fontSize: '12px', fontWeight: 700, color: inBundle ? '#5b21b6' : '#0f172a',
+                              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+                            }}>
+                              {p.name}
+                            </div>
+                            <div style={{ fontSize: '10px', color: '#94a3b8', display: 'flex', gap: '6px' }}>
+                              {p.category && <span>{p.category}</span>}
+                              <span style={{ color: stock <= 0 ? '#dc2626' : '#16a34a', fontWeight: 700 }}>
+                                Stok {stock} {p.unit || 'Pcs'}
+                              </span>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a', flexShrink: 0 }}>
+                            {formatIDR(price)}
+                          </div>
+                          <Plus size={14} color={inBundle ? '#7c3aed' : '#94a3b8'} style={{ flexShrink: 0 }} />
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
@@ -405,6 +500,9 @@ export const BundleManagerModal: React.FC<Props> = ({
                         <span style={{ fontWeight: 800, minWidth: '18px', textAlign: 'center' }}>{it.qty}</span>
                         <button type="button" onClick={() => handleQtyChange(it.productId, 1)} style={{ width: '22px', height: '22px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                           <Plus size={11} />
+                        </button>
+                        <button type="button" title="Hapus dari paket" onClick={() => handleQtyChange(it.productId, -it.qty)} style={{ width: '22px', height: '22px', borderRadius: '5px', border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', marginLeft: '2px' }}>
+                          <Trash2 size={11} />
                         </button>
                       </div>
                     </div>
