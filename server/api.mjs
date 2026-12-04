@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'crypto';
 import pkg from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
@@ -29,8 +30,50 @@ const knownTenants = new Set();
   } catch (e) {}
 })();
 
-// In-Memory RAM Cache untuk produk (bekerja seperti Redis dengan latensi 0ms langsung di memori)
+// In-Memory RAM Cache untuk produk & binary gambar (bekerja seperti Redis dengan latensi 0ms langsung di memori)
 const productsCache = new Map();
+const imageBinaryCache = new Map(); // key: 'prod:<id>' | 'var:<id>' -> { buffer, mime, etag }
+
+const shortImgHash = (dataUrl) =>
+  crypto.createHash('md5').update(dataUrl).digest('hex').slice(0, 8);
+
+const parseDataUrlToBinary = (dataUrl) => {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return null;
+  return {
+    mime: match[1],
+    buffer: Buffer.from(match[2], 'base64'),
+    etag: `"${shortImgHash(dataUrl)}"`,
+  };
+};
+
+const putImageCache = (key, entry) => {
+  if (imageBinaryCache.size >= 500) {
+    const firstKey = imageBinaryCache.keys().next().value;
+    if (firstKey) imageBinaryCache.delete(firstKey);
+  }
+  imageBinaryCache.set(key, entry);
+};
+
+// Ubah image_url base64 raksasa menjadi URL gambar ringan yang ter-cache di browser (payload JSON 200x lebih kecil!)
+const toLightweightProduct = (p) => {
+  if (!p) return p;
+  let image_url = p.image_url;
+  if (typeof image_url === 'string' && image_url.startsWith('data:image/')) {
+    image_url = `/api/saas/products/${encodeURIComponent(p.id)}/image?v=${shortImgHash(image_url)}`;
+  }
+  const variants = Array.isArray(p.variants)
+    ? p.variants.map((v) => {
+        let vImg = v.image_url;
+        if (typeof vImg === 'string' && vImg.startsWith('data:image/')) {
+          vImg = `/api/saas/variants/${encodeURIComponent(v.id)}/image?v=${shortImgHash(vImg)}`;
+        }
+        return { ...v, image_url: vImg };
+      })
+    : p.variants;
+  return { ...p, image_url, variants };
+};
 
 const notifyTenant = (tenantId, entity) => {
   if (entity === 'products') {
@@ -81,7 +124,8 @@ const syncProductVariants = async (tx, tenantId, productId, variants) => {
     if (!name) continue;
     const barcode = v.barcode ? String(v.barcode).trim() : null;
     const sku = v.sku ? String(v.sku).trim() : null;
-    const image_url = (v.image || v.image_url) ? String(v.image || v.image_url).trim() : null;
+    const rawImage = (v.image || v.image_url) ? String(v.image || v.image_url).trim() : null;
+    const isProxyImageUrl = Boolean(rawImage && rawImage.startsWith('/api/saas/variants/'));
     const prices = {
       purchase_price: optNum(v.purchasePrice ?? v.purchase_price ?? v.harga_beli),
       selling_price: optNum(v.sellingPrice ?? v.selling_price ?? v.harga_jual),
@@ -89,7 +133,7 @@ const syncProductVariants = async (tx, tenantId, productId, variants) => {
       min_wholesale_qty: optNum(v.minWholesaleQty ?? v.min_wholesale_qty),
       barcode,
       sku,
-      image_url,
+      ...(isProxyImageUrl ? {} : { image_url: rawImage }),
     };
 
     const matchByName = existing.find(e => e.name.toLowerCase() === name.toLowerCase());
@@ -102,6 +146,7 @@ const syncProductVariants = async (tx, tenantId, productId, variants) => {
         updateData.stock = round3(v.stock);
       }
       await tx.productVariant.update({ where: { id: vId }, data: updateData });
+      if (!isProxyImageUrl) imageBinaryCache.delete(`var:${vId}`);
     } else {
       const created = await tx.productVariant.create({
         data: {
@@ -251,6 +296,67 @@ app.put('/api/saas/settings', async (req, res) => {
 });
 
 // ==========================================
+// ENDPOINT GAMBAR PRODUK & VARIAN TER-CACHE (BINARY + BROWSER CACHE 7 HARI)
+// ==========================================
+app.get('/api/saas/products/:id/image', async (req, res) => {
+  try {
+    const cacheKey = `prod:${req.params.id}`;
+    let entry = imageBinaryCache.get(cacheKey);
+    if (!entry) {
+      const prod = await prisma.product.findUnique({
+        where: { id: req.params.id },
+        select: { image_url: true }
+      });
+      if (!prod || !prod.image_url) return res.status(404).end();
+      if (!prod.image_url.startsWith('data:image/')) {
+        return res.redirect(prod.image_url);
+      }
+      entry = parseDataUrlToBinary(prod.image_url);
+      if (!entry) return res.status(404).end();
+      putImageCache(cacheKey, entry);
+    }
+    if (req.headers['if-none-match'] === entry.etag) {
+      return res.status(304).end();
+    }
+    res.setHeader('Content-Type', entry.mime);
+    res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+    res.setHeader('ETag', entry.etag);
+    return res.send(entry.buffer);
+  } catch (err) {
+    return res.status(500).end();
+  }
+});
+
+app.get('/api/saas/variants/:id/image', async (req, res) => {
+  try {
+    const cacheKey = `var:${req.params.id}`;
+    let entry = imageBinaryCache.get(cacheKey);
+    if (!entry) {
+      const variant = await prisma.productVariant.findUnique({
+        where: { id: req.params.id },
+        select: { image_url: true }
+      });
+      if (!variant || !variant.image_url) return res.status(404).end();
+      if (!variant.image_url.startsWith('data:image/')) {
+        return res.redirect(variant.image_url);
+      }
+      entry = parseDataUrlToBinary(variant.image_url);
+      if (!entry) return res.status(404).end();
+      putImageCache(cacheKey, entry);
+    }
+    if (req.headers['if-none-match'] === entry.etag) {
+      return res.status(304).end();
+    }
+    res.setHeader('Content-Type', entry.mime);
+    res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+    res.setHeader('ETag', entry.etag);
+    return res.send(entry.buffer);
+  } catch (err) {
+    return res.status(500).end();
+  }
+});
+
+// ==========================================
 // ENDPOINT PRODUK
 // ==========================================
 app.get('/api/saas/products', async (req, res) => {
@@ -264,8 +370,9 @@ app.get('/api/saas/products', async (req, res) => {
       include: PRODUCT_INCLUDE,
       orderBy: { name: 'asc' }
     });
-    productsCache.set(req.tenantId, { data: products, expiresAt: Date.now() + 60000 });
-    res.json(products);
+    const lightweight = products.map(toLightweightProduct);
+    productsCache.set(req.tenantId, { data: lightweight, expiresAt: Date.now() + 60000 });
+    res.json(lightweight);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -336,7 +443,7 @@ app.post('/api/saas/products', async (req, res) => {
       return tx.product.findUnique({ where: { id: created.id }, include: PRODUCT_INCLUDE });
     });
     notifyTenant(req.tenantId, 'products');
-    res.json(product);
+    res.json(toLightweightProduct(product));
   } catch (err) {
     sendError(res, err);
   }
@@ -441,7 +548,14 @@ const handleUpdateProduct = async (req, res) => {
     if (unitVal !== undefined && unitVal) updateData.unit = String(unitVal).trim();
 
     const imageVal = getField('image', 'image_url', 'imageUrl', 'foto');
-    if (imageVal !== undefined) updateData.image_url = imageVal ? String(imageVal) : null;
+    if (imageVal !== undefined) {
+      const imgStr = imageVal ? String(imageVal) : '';
+      // Jangan timpa base64 asli di database jika client mengirim balik URL proxy gambar!
+      if (!imgStr.startsWith('/api/saas/products/')) {
+        updateData.image_url = imgStr ? imgStr : null;
+        imageBinaryCache.delete(`prod:${existing.id}`);
+      }
+    }
 
     const boxBarcodeVal = getField('boxBarcode', 'box_barcode', 'barcode_dus');
     if (boxBarcodeVal !== undefined) updateData.box_barcode = boxBarcodeVal ? String(boxBarcodeVal).trim() : null;
@@ -541,7 +655,7 @@ app.patch('/api/saas/products/:id/active', async (req, res) => {
     if (result.count === 0) return res.status(404).json({ error: 'Produk tidak ditemukan' });
     const product = await prisma.product.findUnique({ where: { id: req.params.id }, include: PRODUCT_INCLUDE });
     notifyTenant(req.tenantId, 'products');
-    res.json(product);
+    res.json(toLightweightProduct(product));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

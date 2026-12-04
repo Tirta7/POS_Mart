@@ -2470,6 +2470,8 @@ function App() {
                       src={product.img} 
                       alt={product.name} 
                       className="product-list-img"
+                      loading="lazy"
+                      decoding="async"
                       onError={handleProductImageError}
                     />
                     <div className="product-list-main">
@@ -2558,6 +2560,8 @@ function App() {
                     src={product.img} 
                     alt={product.name} 
                     className="product-img" 
+                    loading="lazy"
+                    decoding="async"
                     onError={handleProductImageError}
                   />
                   {product.badge && <div className="product-num">#{product.badge}</div>}

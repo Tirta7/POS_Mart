@@ -1835,7 +1835,7 @@ const StockManagement: React.FC = () => {
                       const visionProf = findVisionProfile(p);
                       const visionCount = visionProf?.signatures?.length || 0;
                       const isInBundle = bundledProductIds.has(String(p.id));
-                      const thumbUrl = (p.image && (p.image.startsWith('data:image') || p.image.startsWith('http')))
+                      const thumbUrl = (p.image && (p.image.startsWith('data:image') || p.image.startsWith('http') || p.image.startsWith('/api/')))
                         ? p.image
                         : (visionProf?.thumbnail || '');
 
@@ -1865,7 +1865,7 @@ const StockManagement: React.FC = () => {
                                 }}
                               >
                                 {thumbUrl ? (
-                                  <img src={thumbUrl} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                  <img src={thumbUrl} alt={p.name} loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                 ) : (
                                   <Package size={16} color="#94a3b8" />
                                 )}
@@ -4211,7 +4211,7 @@ const StockManagement: React.FC = () => {
                     </div>
                   )}
 
-                  {image && (image.startsWith('data:image') || image.startsWith('http')) && (
+                  {image && (image.startsWith('data:image') || image.startsWith('http') || image.startsWith('/api/')) && (
                     <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <img src={image} alt="Preview" style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
                       <div style={{ fontSize: '11px', color: '#64748b' }}>

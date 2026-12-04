@@ -107,19 +107,51 @@ const getHeaders = () => {
   return { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-DEMO-123' };
 };
 
+const PRODUCTS_SWR_KEY = 'velco_products_swr_v1';
+
+function loadCachedProducts(): Product[] {
+  try {
+    const raw = localStorage.getItem(PRODUCTS_SWR_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedProducts(list: Product[]): void {
+  try {
+    // Simpan metadata produk ringan (skip string base64 besar jika ada agar localStorage tetap super cepat)
+    const compact = list.map(p => ({
+      ...p,
+      image: p.image && p.image.startsWith('data:image/') && p.image.length > 2048 ? undefined : p.image,
+      variants: p.variants?.map(v => ({
+        ...v,
+        image: v.image && v.image.startsWith('data:image/') && v.image.length > 2048 ? undefined : v.image,
+      })),
+    }));
+    localStorage.setItem(PRODUCTS_SWR_KEY, JSON.stringify(compact));
+  } catch {
+    // Abaikan bila quota storage penuh
+  }
+}
+
 export const useInventoryStore = create<InventoryState>()(
   (set, get) => ({
-      products: [],
+      products: loadCachedProducts(),
       isLoading: false,
       error: null,
       fetchProducts: async () => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: get().products.length === 0, error: null });
         try {
           const res = await fetch('/api/saas/products', { headers: getHeaders() });
           if (!res.ok) throw new Error('Gagal mengambil data produk dari server');
           const data = await res.json();
           if (Array.isArray(data)) {
-            set({ products: data.map(mapProduct), isLoading: false });
+            const mapped = data.map(mapProduct);
+            set({ products: mapped, isLoading: false });
+            saveCachedProducts(mapped);
           } else {
             set({ isLoading: false });
           }
