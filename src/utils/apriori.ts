@@ -108,7 +108,25 @@ export interface PublishedAprioriConfig {
   splitMode: 'all' | 'chronological_80_20';
   publishedAt: string;
   analyzedTransactions: number;
+  syncedFromServer?: boolean;
   rules: AssociationRule[];
+}
+
+export interface AdoptionStats {
+  addedCount: number;
+  checkedOutCount: number;
+  updatedAt?: string;
+}
+
+export interface CrossSellSuggestion {
+  productId: string;
+  productName: string;
+  confidence: number;
+  lift: number;
+  support: number;
+  triggeredByNames: string[];
+  strategyType: 'BUNDLING' | 'CROSS_SELLING';
+  reason: string;
 }
 
 export const PUBLISHED_APRIORI_STORAGE_KEY = 'velco_published_apriori_v1';
@@ -889,9 +907,105 @@ export function loadPublishedAprioriConfig(): PublishedAprioriConfig | null {
 }
 
 /**
+ * Sinkronisasi aturan & analitik dengan Backend Express + PostgreSQL (/api/analytics/association)
+ * Sesuai arsitektur Three-Tier pada Gambar III.3 Proposal Tugas Akhir.
+ */
+function getApiHeaders(): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    'x-tenant-id': 'TID-DEMO-123',
+  };
+}
+
+export async function fetchServerAssociationAnalysis(params: {
+  minSupport: number;
+  minConfidence: number;
+  days: string;
+  splitMode: 'all' | 'chronological_80_20';
+  onlyPositiveLift: boolean;
+  minOccurrences: number;
+}): Promise<{
+  source: string;
+  apriori: AprioriAnalysisResult;
+  fpGrowth: AprioriAnalysisResult;
+  publishedConfig: PublishedAprioriConfig | null;
+  adoptionStats: AdoptionStats;
+} | null> {
+  try {
+    const qs = new URLSearchParams({
+      minSupport: String(params.minSupport),
+      minConfidence: String(params.minConfidence),
+      days: String(params.days),
+      splitMode: params.splitMode,
+      onlyPositiveLift: String(params.onlyPositiveLift),
+      minOccurrences: String(params.minOccurrences),
+    });
+    const res = await fetch(`/api/analytics/association?${qs.toString()}`, {
+      headers: getApiHeaders(),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPublishedAprioriFromServer(): Promise<{
+  publishedConfig: PublishedAprioriConfig | null;
+  adoptionStats: AdoptionStats;
+} | null> {
+  try {
+    const res = await fetch('/api/analytics/association/published', {
+      headers: getApiHeaders(),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.publishedConfig) {
+      savePublishedAprioriConfig(data.publishedConfig);
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function publishAprioriToServer(config: PublishedAprioriConfig): Promise<PublishedAprioriConfig> {
+  savePublishedAprioriConfig(config);
+  try {
+    const res = await fetch('/api/analytics/association/publish', {
+      method: 'POST',
+      headers: getApiHeaders(),
+      body: JSON.stringify(config),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.publishedConfig) {
+        savePublishedAprioriConfig(data.publishedConfig);
+        return data.publishedConfig;
+      }
+    }
+  } catch {
+    // Fallback tetap tersimpan di localStorage jika offline
+  }
+  return config;
+}
+
+export async function trackAprioriAdoption(payload: { addedIncrement?: number; checkedOutIncrement?: number }): Promise<void> {
+  try {
+    await fetch('/api/analytics/association/track-adoption', {
+      method: 'POST',
+      headers: getApiHeaders(),
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Abaikan error network agar transaksi kasir tetap cepat
+  }
+}
+
+/**
  * Mendapatkan rekomendasi produk pelengkap (cross-selling) di layar kasir.
  * - Wajib Lift > 1.0
- * - Membuang produk yang sudah ada di keranjang
+ * - Membuang produk yang sudah ada di keranjang atau dilewati (dismissed)
  * - Membuang produk yang stoknya habis (jika stockMap disediakan)
  * - Diurutkan berdasarkan Confidence lalu Lift Ratio tertinggi (Gambar III.3)
  */
@@ -899,22 +1013,13 @@ export function getCrossSellingSuggestions(
   currentCartProductIds: string[],
   rules: AssociationRule[],
   limit: number = 3,
-  stockMap?: Record<string, number>
-): {
-  productId: string;
-  productName: string;
-  confidence: number;
-  lift: number;
-  support: number;
-  reason: string;
-}[] {
+  stockMap?: Record<string, number>,
+  dismissedProductIds?: Set<string>
+): CrossSellSuggestion[] {
   if (currentCartProductIds.length === 0 || rules.length === 0) return [];
 
   const cartSet = new Set(currentCartProductIds);
-  const suggestionsMap = new Map<
-    string,
-    { productId: string; productName: string; confidence: number; lift: number; support: number; reason: string }
-  >();
+  const suggestionsMap = new Map<string, CrossSellSuggestion>();
 
   for (const rule of rules) {
     if (rule.lift <= 1.0) continue; // Wajib korelasi positif (Lift > 1)
@@ -927,6 +1032,7 @@ export function getCrossSellingSuggestions(
       const conName = rule.consequentNames[i] || conId;
 
       if (cartSet.has(conId)) continue;
+      if (dismissedProductIds && dismissedProductIds.has(conId)) continue;
       if (stockMap && (stockMap[conId] ?? 0) <= 0) continue; // Jangan sarankan barang stok habis
 
       const existing = suggestionsMap.get(conId);
@@ -937,7 +1043,9 @@ export function getCrossSellingSuggestions(
           confidence: rule.confidence,
           lift: rule.lift,
           support: rule.support,
-          reason: `Sering dibeli bersama ${rule.antecedentNames.join(' + ')} (Keyakinan: ${(rule.confidence * 100).toFixed(0)}%, Lift: ${rule.lift.toFixed(2)}x)`,
+          triggeredByNames: rule.antecedentNames,
+          strategyType: rule.lift >= 1.5 ? 'BUNDLING' : 'CROSS_SELLING',
+          reason: `Karena beli ${rule.antecedentNames.join(' + ')} (${(rule.confidence * 100).toFixed(0)}%, Lift ${rule.lift.toFixed(2)}x)`,
         });
       }
     }

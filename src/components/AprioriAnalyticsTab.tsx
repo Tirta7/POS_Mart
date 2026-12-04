@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { SalesTransaction, Product } from '../types';
 import {
   runApriori,
@@ -6,17 +6,22 @@ import {
   runSensitivitySweep,
   savePublishedAprioriConfig,
   loadPublishedAprioriConfig,
+  fetchServerAssociationAnalysis,
+  publishAprioriToServer,
   getCrossSellingSuggestions,
   type AssociationRule,
   type AprioriAnalysisResult,
   type BenchmarkComparisonResult,
   type PublishedAprioriConfig,
+  type AdoptionStats,
 } from '../utils/apriori';
+import { getSocket } from '../utils/socket';
 import {
   Sparkles, TrendingUp, Layers, ShoppingBag,
   ArrowRight, Download, CheckCircle2, AlertCircle, Info,
   Lightbulb, Search, X, Eye, Sliders, ChevronDown, ChevronUp,
-  Gauge, ShieldCheck, Send, GitCompare, Clock
+  Gauge, ShieldCheck, Send, GitCompare, Clock,
+  Package, Copy, Check, Server
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -32,6 +37,10 @@ function getProductTotalStock(p: Product): number {
   return Number(p.stock) || 0;
 }
 
+function formatIDR(val: number): string {
+  return 'Rp ' + Math.round(val).toLocaleString('id-ID');
+}
+
 export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   // Parameter State (selaras rentang uji Bab III: Min. Support 2–10%, Min. Confidence 20–80%)
   const [minSupportPct, setMinSupportPct] = useState<number>(3);
@@ -42,37 +51,121 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const [minTwoOccurrences, setMinTwoOccurrences] = useState<boolean>(true);
   const [showParameters, setShowParameters] = useState<boolean>(true);
 
-  // Navigation State (4 Tab Lengkap Sesuai Metodologi Bab III)
-  const [activeSubTab, setActiveSubTab] = useState<'rules' | 'steps' | 'benchmark' | 'simulator'>('rules');
+  // Navigation State (5 Tab: Rules, Etalase & Bundling, Tahapan, Benchmark FP-Growth, Simulator Kasir)
+  const [activeSubTab, setActiveSubTab] = useState<'rules' | 'etalase' | 'steps' | 'benchmark' | 'simulator'>('rules');
 
   // Table Filter & Search State
   const [ruleSearch, setRuleSearch] = useState<string>('');
   const [ruleStrengthFilter, setRuleStrengthFilter] = useState<'all' | 'strong' | 'moderate' | 'rejected'>('all');
   const [ruleSortBy, setRuleSortBy] = useState<'lift' | 'confidence' | 'support'>('lift');
 
-  // Selected Rule for Detail Modal
+  // Selected Rule for Detail Modal & Scatter Hover
   const [selectedRule, setSelectedRule] = useState<AssociationRule | null>(null);
+  const [hoveredScatterIdx, setHoveredScatterIdx] = useState<number | null>(null);
+
+  // Bundling Discount Calculator & Promo Copy State
+  const [bundleDiscountPct, setBundleDiscountPct] = useState<number>(10);
+  const [copiedPromoIdx, setCopiedPromoIdx] = useState<number | null>(null);
 
   // Simulator State
   const [simCart, setSimCart] = useState<string[]>([]);
   const [simSearch, setSimSearch] = useState<string>('');
 
-  // Published Config State (Integrasi Back-Office -> Layar Kasir sesuai Gambar III.3)
+  // Published Config & Server Sync State (Arsitektur Three-Tier Gambar III.3)
   const [publishedInfo, setPublishedInfo] = useState<PublishedAprioriConfig | null>(() => loadPublishedAprioriConfig());
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [serverAnalysis, setServerAnalysis] = useState<{
+    apriori: AprioriAnalysisResult;
+    fpGrowth: AprioriAnalysisResult;
+    source: string;
+  } | null>(null);
+  const [isLoadingServer, setIsLoadingServer] = useState<boolean>(false);
+  const [adoptionStats, setAdoptionStats] = useState<AdoptionStats>({ addedCount: 0, checkedOutCount: 0 });
+  const [serverRefreshTick, setServerRefreshTick] = useState<number>(0);
 
-  // Mapping lookup nama produk & stok total (penggabungan varian ke produk induk)
-  const { productNameMap, productStockMap } = useMemo(() => {
+  // Mapping lookup nama, stok & harga produk induk
+  const { productNameMap, productStockMap, productPriceMap } = useMemo(() => {
     const nameMap: Record<string, string> = {};
     const stockMap: Record<string, number> = {};
+    const priceMap: Record<string, number> = {};
     for (const p of products) {
       nameMap[p.id] = p.name;
       stockMap[p.id] = getProductTotalStock(p);
+      priceMap[p.id] = Number(p.sellingPrice || p.variants?.[0]?.sellingPrice) || 0;
     }
-    return { productNameMap: nameMap, productStockMap: stockMap };
+    return { productNameMap: nameMap, productStockMap: stockMap, productPriceMap: priceMap };
   }, [products]);
 
-  // Filter transaksi berdasarkan rentang waktu
+  // Fetch analitik langsung dari Backend Node.js + PostgreSQL (/api/analytics/association)
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setIsLoadingServer(true);
+      const res = await fetchServerAssociationAnalysis({
+        minSupport: minSupportPct / 100,
+        minConfidence: minConfidencePct / 100,
+        days: timeFilter,
+        splitMode,
+        onlyPositiveLift,
+        minOccurrences: minTwoOccurrences ? 2 : 1,
+      });
+      if (!active) return;
+      setIsLoadingServer(false);
+      if (res && res.apriori) {
+        // Gunakan hasil server bila backend DB punya data atau store lokal memang kosong
+        if (res.apriori.preprocessing.rawTransactions > 0 || sales.length === 0) {
+          setServerAnalysis({
+            apriori: res.apriori,
+            fpGrowth: res.fpGrowth,
+            source: res.source || 'postgresql_server',
+          });
+        } else {
+          setServerAnalysis(null);
+        }
+        if (res.publishedConfig) {
+          setPublishedInfo(res.publishedConfig);
+          savePublishedAprioriConfig(res.publishedConfig);
+        }
+        if (res.adoptionStats) {
+          setAdoptionStats(res.adoptionStats);
+        }
+      } else {
+        setServerAnalysis(null);
+      }
+    }, 150);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [minSupportPct, minConfidencePct, timeFilter, splitMode, onlyPositiveLift, minTwoOccurrences, serverRefreshTick, sales.length]);
+
+  // Listen real-time Socket.IO events (checkout baru, rules dipublikasikan, adopsi kasir AI)
+  useEffect(() => {
+    const socket = getSocket();
+    const onRulesUpdated = (cfg: PublishedAprioriConfig) => {
+      if (cfg && Array.isArray(cfg.rules)) {
+        setPublishedInfo(cfg);
+        savePublishedAprioriConfig(cfg);
+      }
+    };
+    const onAdoptionUpdated = (stats: AdoptionStats) => {
+      if (stats) setAdoptionStats(stats);
+    };
+    const onSaleCompleted = () => {
+      setServerRefreshTick(t => t + 1);
+    };
+    socket.on('association_rules_updated', onRulesUpdated);
+    socket.on('association_adoption_updated', onAdoptionUpdated);
+    socket.on('sale_completed', onSaleCompleted);
+    return () => {
+      socket.off('association_rules_updated', onRulesUpdated);
+      socket.off('association_adoption_updated', onAdoptionUpdated);
+      socket.off('sale_completed', onSaleCompleted);
+    };
+  }, []);
+
+  // Filter transaksi lokal (fallback offline / mode client)
   const filteredSales = useMemo(() => {
     if (timeFilter === 'all') return sales;
     const now = new Date().getTime();
@@ -81,8 +174,8 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     return sales.filter(s => new Date(s.date).getTime() >= threshold);
   }, [sales, timeFilter]);
 
-  // Eksekusi Algoritma Apriori dengan pra-pemrosesan penuh & split kronologis 80:20
-  const aprioriResult: AprioriAnalysisResult = useMemo(() => {
+  // Eksekusi Algoritma Apriori Client (fallback instan bila server DB offline)
+  const clientAprioriResult: AprioriAnalysisResult = useMemo(() => {
     return runApriori(filteredSales, minSupportPct / 100, minConfidencePct / 100, productNameMap, {
       excludeSingleItem: true,
       onlyPositiveLift,
@@ -90,6 +183,10 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       minSupportCountOverride: minTwoOccurrences ? 2 : 1,
     });
   }, [filteredSales, minSupportPct, minConfidencePct, productNameMap, onlyPositiveLift, splitMode, minTwoOccurrences]);
+
+  // Prioritaskan hasil Server PostgreSQL (Gambar III.3), fallback otomatis ke client jika offline
+  const aprioriResult: AprioriAnalysisResult = serverAnalysis?.apriori ?? clientAprioriResult;
+  const usingServerEngine = Boolean(serverAnalysis);
 
   // Benchmark live Apriori vs FP-Growth (untuk Tab 3)
   const liveBenchmark: BenchmarkComparisonResult | null = useMemo(() => {
@@ -143,8 +240,8 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     return result;
   }, [aprioriResult.rules, ruleSearch, ruleStrengthFilter, ruleSortBy]);
 
-  // Publikasikan aturan valid (Lift > 1) ke layar kasir POS
-  const handlePublishToCashier = () => {
+  // Publikasikan aturan valid (Lift > 1) ke Server PostgreSQL + semua Layar Kasir POS (Gambar III.3)
+  const handlePublishToCashier = async () => {
     const validPositiveRules = aprioriResult.rules.filter(r => r.lift > 1.0);
     const payload: PublishedAprioriConfig = {
       minSupportPct,
@@ -156,10 +253,14 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       analyzedTransactions: aprioriResult.analyzedTransactions,
       rules: validPositiveRules,
     };
-    savePublishedAprioriConfig(payload);
-    setPublishedInfo(payload);
-    setPublishNotice(`${validPositiveRules.length} aturan valid (Lift > 1) berhasil diaktifkan di Layar Kasir!`);
-    setTimeout(() => setPublishNotice(null), 4000);
+    const saved = await publishAprioriToServer(payload);
+    setPublishedInfo(saved);
+    setPublishNotice(
+      saved.syncedFromServer
+        ? `${validPositiveRules.length} aturan valid (Lift > 1) tersimpan di PostgreSQL & aktif real-time di semua Layar Kasir!`
+        : `${validPositiveRules.length} aturan valid (Lift > 1) diaktifkan di Layar Kasir lokal (mode offline).`
+    );
+    setTimeout(() => setPublishNotice(null), 4500);
   };
 
   // Ekspor hasil aturan asosiasi ke Excel
@@ -239,6 +340,72 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const strongCount = validPositiveRules.filter(r => r.lift >= 1.5).length;
   const validatedTestCount = validPositiveRules.filter(r => r.validatedOnTest).length;
   const prep = aprioriResult.preprocessing;
+
+  // Data Olahan Tab "Etalase & Bundling":
+  // 1) Kelompokkan Zona Penataan Rak Berdampingan berdasarkan produk jangkar ber-Lift tertinggi
+  const shelfClusters = useMemo(() => {
+    const anchorMap = new Map<string, {
+      anchorId: string;
+      anchorName: string;
+      companions: Array<{ id: string; name: string; lift: number; confidence: number }>;
+    }>();
+
+    const sorted = [...validPositiveRules].sort((a, b) => b.lift - a.lift);
+    for (const rule of sorted) {
+      if (rule.antecedent.length === 0 || rule.consequent.length === 0) continue;
+      const anchorId = rule.antecedent[0];
+      const anchorName = rule.antecedentNames[0] || anchorId;
+      if (!anchorMap.has(anchorId)) {
+        anchorMap.set(anchorId, { anchorId, anchorName, companions: [] });
+      }
+      const entry = anchorMap.get(anchorId)!;
+      for (let i = 0; i < rule.consequent.length; i++) {
+        const cId = rule.consequent[i];
+        const cName = rule.consequentNames[i] || cId;
+        if (cId !== anchorId && !entry.companions.some(c => c.id === cId)) {
+          entry.companions.push({
+            id: cId,
+            name: cName,
+            lift: rule.lift,
+            confidence: rule.confidence,
+          });
+        }
+      }
+    }
+
+    return Array.from(anchorMap.values())
+      .filter(c => c.companions.length > 0)
+      .slice(0, 6);
+  }, [validPositiveRules]);
+
+  // 2) Rancangan Paket Bundling Promo dengan harga riil produk + diskon bundling
+  const bundlingPackages = useMemo(() => {
+    const candidates = [...validPositiveRules]
+      .sort((a, b) => (b.lift * b.confidence) - (a.lift * a.confidence))
+      .slice(0, 6);
+
+    return candidates.map((rule, idx) => {
+      const itemIds = Array.from(new Set([...rule.antecedent, ...rule.consequent]));
+      const itemNames = itemIds.map(id => productNameMap[id] || id);
+      const normalPrice = itemIds.reduce((sum, id) => sum + (productPriceMap[id] || 0), 0);
+      const discountAmount = Math.round((normalPrice * bundleDiscountPct) / 100);
+      const promoPrice = Math.max(0, normalPrice - discountAmount);
+      const allInStock = itemIds.every(id => (productStockMap[id] ?? 0) > 0);
+      return {
+        idx,
+        rule,
+        itemNames,
+        normalPrice,
+        discountAmount,
+        promoPrice,
+        allInStock,
+      };
+    });
+  }, [validPositiveRules, productNameMap, productPriceMap, productStockMap, bundleDiscountPct]);
+
+  const adoptionConversionPct = adoptionStats.addedCount > 0
+    ? Math.round((adoptionStats.checkedOutCount / adoptionStats.addedCount) * 100)
+    : 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '2px' }}>
@@ -389,7 +556,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
           </span>
         </div>
 
-        {/* Card 4: KORELASI TERTINGGI & STATUS KASIR */}
+        {/* Card 4: KORELASI TERTINGGI, SYNC STATUS & ADOPSI KASIR AI */}
         <div style={{
           background: '#ffffff', borderRadius: '16px', padding: '14px 18px',
           border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
@@ -397,7 +564,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
             <span style={{ fontSize: '11px', fontWeight: 800, color: '#7c3aed', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
-              KORELASI TERTINGGI (LIFT)
+              KORELASI &amp; ADOPSI AI KASIR
             </span>
             <div style={{
               width: '34px', height: '34px', borderRadius: '10px',
@@ -406,21 +573,26 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
               <TrendingUp size={17} />
             </div>
           </div>
-          <div style={{ fontSize: '22px', fontWeight: 900, color: '#7c3aed', lineHeight: 1.1 }}>
-            {maxLift}x <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748b' }}>Korelasi</span>
+          <div style={{ fontSize: '22px', fontWeight: 900, color: '#7c3aed', lineHeight: 1.1, display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
+            <span>{maxLift}x <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748b' }}>Lift</span></span>
+            {adoptionStats.addedCount > 0 && (
+              <span style={{ fontSize: '11px', fontWeight: 800, background: '#fdf4ff', color: '#a21caf', border: '1px solid #f5d0fe', padding: '2px 7px', borderRadius: '6px' }}>
+                Adopsi: {adoptionStats.checkedOutCount}/{adoptionStats.addedCount} ({adoptionConversionPct}%)
+              </span>
+            )}
           </div>
           <span style={{ fontSize: '11px', color: publishedInfo ? '#15803d' : '#64748b', marginTop: '5px', fontWeight: 600 }}>
             {publishedInfo
-              ? `● Aktif di Kasir (${publishedInfo.rules.length} rules • ${publishedInfo.publishedAt})`
-              : 'Belum dipublikasikan manual ke Kasir'}
+              ? `● Aktif (${publishedInfo.rules.length} rules${publishedInfo.syncedFromServer ? ' • PostgreSQL' : ''})`
+              : 'Belum dipublikasikan ke Kasir'}
           </span>
         </div>
       </div>
 
       {/* =====================================================================
-          2. WORKSPACE UTAMA
+          2. WORKSPACE UTAMA (RESPONSIF UNTUK DESKTOP, TABLET & MOBILE)
           ===================================================================== */}
-      <div className="desktop-table-view" style={{
+      <div style={{
         background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0',
         boxShadow: '0 2px 8px rgba(0,0,0,0.03)', overflow: 'hidden',
         display: 'flex', flexDirection: 'column', flex: 1, minHeight: '460px'
@@ -430,10 +602,11 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
           padding: '10px 16px', borderBottom: '1px solid #f1f5f9', background: '#ffffff',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', flexShrink: 0
         }}>
-          {/* Sub-Tabs Switcher (4 Tabs) */}
+          {/* Sub-Tabs Switcher (5 Tabs) */}
           <div style={{ display: 'flex', background: '#f1f5f9', padding: '3px', borderRadius: '9px', gap: '3px', flexWrap: 'wrap' }}>
             {[
               { id: 'rules', label: 'Aturan Asosiasi', icon: <TrendingUp size={13} />, count: aprioriResult.rules.length },
+              { id: 'etalase', label: 'Etalase & Bundling', icon: <Package size={13} />, count: bundlingPackages.length },
               { id: 'steps', label: 'Tahapan Apriori', icon: <Layers size={13} /> },
               { id: 'benchmark', label: 'Benchmark FP-Growth', icon: <GitCompare size={13} /> },
               { id: 'simulator', label: 'Simulator Kasir', icon: <Lightbulb size={13} /> },
@@ -473,6 +646,21 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
 
           {/* Right Action Tools */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            {/* Status Sumber Engine (Server PostgreSQL vs Client Fallback sesuai Gambar III.3) */}
+            <span
+              title={usingServerEngine ? 'Analitik dihitung server Node.js dari PostgreSQL' : 'Menggunakan fallback komputasi lokal browser'}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: '4px',
+                background: usingServerEngine ? '#ecfdf5' : '#f8fafc',
+                color: usingServerEngine ? '#047857' : '#64748b',
+                border: '1px solid', borderColor: usingServerEngine ? '#a7f3d0' : '#cbd5e1',
+                fontSize: '10.5px', fontWeight: 700, padding: '4px 8px', borderRadius: '7px'
+              }}
+            >
+              <Server size={11} />
+              <span>{isLoadingServer ? 'Menghitung...' : usingServerEngine ? 'PostgreSQL API' : 'Mode Lokal'}</span>
+            </span>
+
             {/* Mode Split 80:20 vs Semua Data */}
             <div style={{ display: 'flex', background: '#eff6ff', padding: '2px', borderRadius: '8px', border: '1px solid #bfdbfe', gap: '2px' }}>
               <button
@@ -574,7 +762,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
         {showParameters && (
           <div style={{
             background: '#fafafa', borderBottom: '1px solid #f1f5f9',
-            padding: '10px 18px', display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '20px', alignItems: 'center', flexShrink: 0
+            padding: '10px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '16px', alignItems: 'center', flexShrink: 0
           }}>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -992,6 +1180,287 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
         )}
 
         {/* =====================================================================
+            SUB-TAB 1B: VISUAL ETALASE (SCATTER PLOT + RAK + PAKET BUNDLING PROMO)
+            ===================================================================== */}
+        {activeSubTab === 'etalase' && (
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              {aprioriResult.rules.length === 0 ? (
+                <div style={{
+                  background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: '14px',
+                  padding: '44px 20px', textAlign: 'center', color: '#64748b'
+                }}>
+                  <Package size={36} style={{ opacity: 0.45, marginBottom: '8px' }} />
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#334155' }}>
+                    Belum Ada Aturan Valid untuk Peta Etalase &amp; Bundling
+                  </div>
+                  <p style={{ fontSize: '12px', marginTop: '4px' }}>
+                    Turunkan parameter Support/Confidence di atas atau izinkan &quot;Min. 1× Beli&quot; pada sampel kecil untuk memvisualisasikan peta asosiasi.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* ROW 1: SCATTER PLOT (SUPPORT vs CONFIDENCE) & PETA PENATAAN RAK */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' }}>
+                    {/* Left: Interactive SVG Scatter Plot */}
+                    <div style={{
+                      background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px',
+                      padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px'
+                    }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                            Peta Distribusi Aturan: Support vs Confidence
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            Ukuran &amp; warna titik mewakili kekuatan Lift Ratio (Sentuh titik untuk rincian)
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', fontSize: '10.5px', fontWeight: 700 }}>
+                          <span style={{ color: '#7c3aed', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#7c3aed', display: 'inline-block' }} /> Bundling (≥1.5x)
+                          </span>
+                          <span style={{ color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#0284c7', display: 'inline-block' }} /> Positif (&gt;1x)
+                          </span>
+                        </div>
+                      </div>
+
+                      {(() => {
+                        const scatterRules = aprioriResult.rules.slice(0, 60);
+                        const maxSupPct = Math.max(20, Math.ceil(Math.max(...scatterRules.map(r => r.support * 100), minSupportPct) * 1.15));
+                        const chartW = 520;
+                        const chartH = 230;
+                        const padL = 44;
+                        const padR = 16;
+                        const padT = 16;
+                        const padB = 34;
+                        const plotW = chartW - padL - padR;
+                        const plotH = chartH - padT - padB;
+                        const xPos = (supPct: number) => padL + (Math.min(supPct, maxSupPct) / maxSupPct) * plotW;
+                        const yPos = (confPct: number) => padT + plotH - (Math.min(Math.max(confPct, 0), 100) / 100) * plotH;
+                        const activeRule = hoveredScatterIdx !== null ? scatterRules[hoveredScatterIdx] : scatterRules[0];
+
+                        return (
+                          <>
+                            <div style={{ width: '100%', overflowX: 'auto' }}>
+                              <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', height: 'auto', minHeight: '200px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #f1f5f9' }}>
+                                {/* Horizontal Grid (Confidence 0%, 25%, 50%, 75%, 100%) */}
+                                {[0, 25, 50, 75, 100].map(pct => {
+                                  const y = yPos(pct);
+                                  return (
+                                    <g key={pct}>
+                                      <line x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="#e2e8f0" strokeWidth="1" />
+                                      <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#64748b" fontWeight="600">{pct}%</text>
+                                    </g>
+                                  );
+                                })}
+
+                                {/* Min Support & Min Confidence Threshold Guides */}
+                                <line x1={xPos(minSupportPct)} y1={padT} x2={xPos(minSupportPct)} y2={padT + plotH} stroke="#dc2626" strokeWidth="1" strokeDasharray="4 3" />
+                                <line x1={padL} y1={yPos(minConfidencePct)} x2={chartW - padR} y2={yPos(minConfidencePct)} stroke="#d97706" strokeWidth="1" strokeDasharray="4 3" />
+
+                                {/* Axis Labels */}
+                                <text x={padL + plotW / 2} y={chartH - 7} textAnchor="middle" fontSize="10" fill="#475569" fontWeight="700">
+                                  Support P(A ∪ B) [0% – {maxSupPct}%]
+                                </text>
+
+                                {/* Data Points */}
+                                {scatterRules.map((rule, i) => {
+                                  const cx = xPos(rule.support * 100);
+                                  const cy = yPos(rule.confidence * 100);
+                                  const r = Math.max(5, Math.min(13, 4 + rule.lift * 2.1));
+                                  const fill = rule.lift >= 1.5 ? '#7c3aed' : rule.lift > 1.0 ? '#0284c7' : '#dc2626';
+                                  const isHovered = hoveredScatterIdx === i;
+                                  return (
+                                    <circle
+                                      key={i}
+                                      cx={cx}
+                                      cy={cy}
+                                      r={isHovered ? r + 2.5 : r}
+                                      fill={fill}
+                                      fillOpacity={isHovered ? 0.95 : 0.72}
+                                      stroke={isHovered ? '#0f172a' : '#ffffff'}
+                                      strokeWidth={isHovered ? 2 : 1.2}
+                                      style={{ cursor: 'pointer', transition: 'all 0.12s' }}
+                                      onMouseEnter={() => setHoveredScatterIdx(i)}
+                                      onClick={() => setSelectedRule(rule)}
+                                    />
+                                  );
+                                })}
+                              </svg>
+                            </div>
+
+                            {activeRule && (
+                              <div style={{
+                                background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '9px',
+                                padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px'
+                              }}>
+                                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0f172a' }}>
+                                  <span style={{ color: '#be123c' }}>{activeRule.antecedentNames.join(' + ')}</span>
+                                  {' → '}
+                                  <span style={{ color: '#15803d' }}>{activeRule.consequentNames.join(' + ')}</span>
+                                </div>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                                  Sup: <b>{(activeRule.support * 100).toFixed(1)}%</b> • Conf: <b>{(activeRule.confidence * 100).toFixed(0)}%</b> • Lift: <b style={{ color: '#7c3aed' }}>{activeRule.lift.toFixed(2)}x</b>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Right: Zona Penataan Rak Berdampingan (Co-Placement Clusters) */}
+                    <div style={{
+                      background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px',
+                      padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px'
+                    }}>
+                      <div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                          Rekomendasi Penataan Etalase &amp; Rak Berdampingan
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          Produk jangkar dan pasangan belanja terkuat (Lift &gt; 1) untuk tata letak toko fisik
+                        </div>
+                      </div>
+
+                      {shelfClusters.length === 0 ? (
+                        <div style={{ fontSize: '12px', color: '#64748b', padding: '24px 0', textAlign: 'center' }}>
+                          Belum ada klaster rak Lift &gt; 1 pada parameter saat ini.
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '285px', overflowY: 'auto' }}>
+                          {shelfClusters.map((cluster, idx) => (
+                            <div key={cluster.anchorId} style={{
+                              background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
+                              padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px'
+                            }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a' }}>
+                                  Zona Rak #{idx + 1}: <span style={{ color: '#dc2626' }}>{cluster.anchorName}</span>
+                                </span>
+                                <span style={{ fontSize: '10px', fontWeight: 700, background: '#fee2e2', color: '#b91c1c', padding: '2px 7px', borderRadius: '999px' }}>
+                                  Jangkar Utama
+                                </span>
+                              </div>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center' }}>
+                                <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>Dekatkan dengan:</span>
+                                {cluster.companions.slice(0, 4).map(comp => (
+                                  <span key={comp.id} style={{
+                                    fontSize: '11px', fontWeight: 700, background: '#ecfdf5', color: '#047857',
+                                    border: '1px solid #a7f3d0', padding: '2px 8px', borderRadius: '6px'
+                                  }}>
+                                    {comp.name} ({comp.lift.toFixed(2)}x)
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* ROW 2: KALKULATOR & GENERATOR PAKET BUNDLING PROMO */}
+                  <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+                      <div>
+                        <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <Sparkles size={15} color="#7c3aed" />
+                          <span>Rekomendasi Paket Bundling Promo Otomatis</span>
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                          Simulasi harga paket hemat dari aturan dengan Lift tertinggi &amp; stok tersedia
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#f1f5f9', padding: '4px 8px', borderRadius: '9px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>Diskon Paket:</span>
+                        {[5, 10, 15].map(pct => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setBundleDiscountPct(pct)}
+                            style={{
+                              border: 'none',
+                              background: bundleDiscountPct === pct ? '#7c3aed' : '#ffffff',
+                              color: bundleDiscountPct === pct ? '#ffffff' : '#334155',
+                              fontSize: '11px', fontWeight: 800, padding: '4px 9px', borderRadius: '6px', cursor: 'pointer'
+                            }}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+                      {bundlingPackages.map(pkg => {
+                        const promoText = `PAKET HEMAT (${pkg.rule.lift.toFixed(2)}x Korelasi): ${pkg.itemNames.join(' + ')} hanya ${formatIDR(pkg.promoPrice)} (Hemat ${bundleDiscountPct}% / ${formatIDR(pkg.discountAmount)} dari harga normal ${formatIDR(pkg.normalPrice)})!`;
+                        const isCopied = copiedPromoIdx === pkg.idx;
+                        return (
+                          <div key={pkg.idx} style={{
+                            background: 'linear-gradient(180deg, #faf5ff 0%, #ffffff 100%)',
+                            border: '1px solid #e9d5ff', borderRadius: '12px', padding: '14px',
+                            display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '10px'
+                          }}>
+                            <div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                <span style={{ fontSize: '10.5px', fontWeight: 800, background: '#7c3aed', color: '#ffffff', padding: '2px 8px', borderRadius: '999px' }}>
+                                  Lift {pkg.rule.lift.toFixed(2)}x • Conf {(pkg.rule.confidence * 100).toFixed(0)}%
+                                </span>
+                                <span style={{
+                                  fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px',
+                                  background: pkg.allInStock ? '#dcfce7' : '#fee2e2',
+                                  color: pkg.allInStock ? '#166534' : '#b91c1c'
+                                }}>
+                                  {pkg.allInStock ? 'Stok Siap' : 'Cek Stok'}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a', lineHeight: 1.4 }}>
+                                {pkg.itemNames.join(' + ')}
+                              </div>
+                            </div>
+
+                            <div style={{ borderTop: '1px dashed #e9d5ff', paddingTop: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '8px' }}>
+                              <div>
+                                <div style={{ fontSize: '10.5px', color: '#94a3b8', textDecoration: 'line-through' }}>
+                                  Normal: {formatIDR(pkg.normalPrice)}
+                                </div>
+                                <div style={{ fontSize: '15px', fontWeight: 900, color: '#7c3aed' }}>
+                                  {formatIDR(pkg.promoPrice)}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(promoText).catch(() => {});
+                                  setCopiedPromoIdx(pkg.idx);
+                                  setTimeout(() => setCopiedPromoIdx(null), 2000);
+                                }}
+                                style={{
+                                  background: isCopied ? '#16a34a' : '#0f172a', color: '#ffffff', border: 'none',
+                                  padding: '6px 10px', borderRadius: '7px', fontSize: '11px', fontWeight: 700,
+                                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                                }}
+                              >
+                                {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                                <span>{isCopied ? 'Tersalin!' : 'Salin Promo'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* =====================================================================
             SUB-TAB 2: TAHAPAN ALGORITMA APRIORI (CLEANING + L1, L2, L3)
             ===================================================================== */}
         {activeSubTab === 'steps' && (
@@ -1115,10 +1584,10 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
             </div>
 
             {/* Live Side-by-Side Comparison Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
               {/* Apriori Card */}
               <div style={{ background: '#fffbfb', border: '1px solid #fecaca', borderRadius: '14px', padding: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '6px' }}>
                   <span style={{ fontSize: '13.5px', fontWeight: 900, color: '#b91c1c' }}>Algoritma Apriori (Metode Utama)</span>
                   <span style={{
                     background: liveBenchmark.aprioriUnder1000ms ? '#dcfce7' : '#fee2e2',
@@ -1128,7 +1597,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                     {liveBenchmark.aprioriUnder1000ms ? '✓ Efisien (< 1000 ms)' : 'Perlu Optimasi'}
                   </span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: '8px' }}>
                   <div style={{ background: '#ffffff', border: '1px solid #fee2e2', borderRadius: '10px', padding: '10px', textAlign: 'center' }}>
                     <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b' }}>EXECUTION TIME</div>
                     <div style={{ fontSize: '18px', fontWeight: 900, color: '#dc2626', marginTop: '2px' }}>{liveBenchmark.apriori.executionTimeMs.toFixed(2)} ms</div>
@@ -1158,7 +1627,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                     Struktur FP-Tree (Tanpa Kandidat)
                   </span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: '8px' }}>
                   <div style={{ background: '#ffffff', border: '1px solid #dbeafe', borderRadius: '10px', padding: '10px', textAlign: 'center' }}>
                     <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b' }}>EXECUTION TIME</div>
                     <div style={{ fontSize: '18px', fontWeight: 900, color: '#2563eb', marginTop: '2px' }}>{liveBenchmark.fpGrowth.executionTimeMs.toFixed(2)} ms</div>
@@ -1361,7 +1830,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
             </div>
 
             {/* Dual Panel Simulator View */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '16px' }}>
                 <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: '10px' }}>
                   Keranjang Belanja Pelanggan ({simCart.length} Item):
@@ -1413,6 +1882,9 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                         <div>
                           <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
                             ✨ {rec.productName}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>
+                            {rec.reason}
                           </div>
                           <div style={{ fontSize: '11.5px', color: '#15803d', marginTop: '3px' }}>
                             Keyakinan: <b>{(rec.confidence * 100).toFixed(0)}%</b> • Lift: <b>{rec.lift.toFixed(2)}x</b> • Stok: <b>{productStockMap[rec.productId] ?? '-'}</b>
@@ -1479,7 +1951,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
               </div>
 
               {/* 3 Main Equations */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '10px' }}>
                 <div style={{ background: '#f1f5f9', padding: '10px', borderRadius: '8px', textAlign: 'center' }}>
                   <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 800 }}>SUPPORT (II.1)</div>
                   <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>

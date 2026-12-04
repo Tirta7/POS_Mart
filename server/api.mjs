@@ -4,6 +4,7 @@ import pkg from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { getIo } from './socket.mjs';
+import { runAprioriServer, runFPGrowthServer } from './associationEngine.mjs';
 
 const { PrismaClient } = pkg;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -2798,9 +2799,144 @@ app.post('/api/saas/import/master', async (req, res) => {
 
 
 
+// ==========================================
+// ENDPOINT ANALITIK ATURAN ASOSIASI (GAMBAR III.3 PROPOSAL TA)
+// ==========================================
+app.get('/api/analytics/association', async (req, res) => {
+  try {
+    const minSupport = Math.min(0.9, Math.max(0.005, Number(req.query.minSupport ?? 0.03)));
+    const minConfidence = Math.min(0.99, Math.max(0.05, Number(req.query.minConfidence ?? 0.3)));
+    const daysParam = String(req.query.days ?? 'all');
+    const splitMode = req.query.splitMode === 'all' ? 'all' : 'chronological_80_20';
+    const onlyPositiveLift = req.query.onlyPositiveLift !== 'false';
+    const minOccurrences = Math.max(1, Number(req.query.minOccurrences ?? 2));
+
+    const whereTx = { tenant_id: req.tenantId };
+    if (daysParam === '30' || daysParam === '7') {
+      const days = Number(daysParam);
+      whereTx.created_at = { gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
+    }
+
+    const [transactions, products, publishedDraft, adoptionDraft] = await Promise.all([
+      prisma.transaction.findMany({
+        where: whereTx,
+        include: {
+          items: {
+            include: {
+              product: { select: { id: true, name: true } }
+            }
+          }
+        },
+        orderBy: { created_at: 'asc' }
+      }),
+      prisma.product.findMany({
+        where: { tenant_id: req.tenantId, deleted_at: null },
+        select: { id: true, name: true, stock: true, variants: { select: { stock: true } } }
+      }),
+      prisma.draft.findUnique({
+        where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_published_rules' } }
+      }),
+      prisma.draft.findUnique({
+        where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_adoption_stats' } }
+      })
+    ]);
+
+    const productNameMap = {};
+    for (const p of products) productNameMap[p.id] = p.name;
+
+    const opts = {
+      excludeSingleItem: true,
+      onlyPositiveLift,
+      splitMode,
+      minSupportCountOverride: minOccurrences,
+    };
+
+    const apriori = runAprioriServer(transactions, minSupport, minConfidence, productNameMap, opts);
+    const fpGrowth = runFPGrowthServer(transactions, minSupport, minConfidence, productNameMap, { ...opts, onlyPositiveLift: true });
+
+    res.json({
+      source: 'server-postgresql-prisma',
+      apriori,
+      fpGrowth,
+      publishedConfig: publishedDraft ? JSON.parse(publishedDraft.value) : null,
+      adoptionStats: adoptionDraft ? JSON.parse(adoptionDraft.value) : { addedCount: 0, checkedOutCount: 0 }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/analytics/association/published', async (req, res) => {
+  try {
+    const [publishedDraft, adoptionDraft] = await Promise.all([
+      prisma.draft.findUnique({
+        where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_published_rules' } }
+      }),
+      prisma.draft.findUnique({
+        where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_adoption_stats' } }
+      })
+    ]);
+    res.json({
+      publishedConfig: publishedDraft ? JSON.parse(publishedDraft.value) : null,
+      adoptionStats: adoptionDraft ? JSON.parse(adoptionDraft.value) : { addedCount: 0, checkedOutCount: 0 }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/analytics/association/publish', async (req, res) => {
+  try {
+    const config = req.body || {};
+    config.rules = Array.isArray(config.rules) ? config.rules.filter(r => Number(r.lift) > 1.0) : [];
+    config.syncedFromServer = true;
+
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_published_rules' } },
+      update: { value: JSON.stringify(config) },
+      create: { tenant_id: req.tenantId, key: 'apriori_published_rules', value: JSON.stringify(config) }
+    });
+
+    const io = getIo();
+    if (io) {
+      io.to(req.tenantId).emit('association_rules_updated', config);
+    }
+    res.json({ success: true, publishedConfig: config });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/analytics/association/track-adoption', async (req, res) => {
+  try {
+    const { addedIncrement = 0, checkedOutIncrement = 0 } = req.body || {};
+    const existing = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_adoption_stats' } }
+    });
+    const prev = existing ? JSON.parse(existing.value) : { addedCount: 0, checkedOutCount: 0 };
+    const next = {
+      addedCount: (Number(prev.addedCount) || 0) + Number(addedIncrement || 0),
+      checkedOutCount: (Number(prev.checkedOutCount) || 0) + Number(checkedOutIncrement || 0),
+      updatedAt: new Date().toISOString()
+    };
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'apriori_adoption_stats' } },
+      update: { value: JSON.stringify(next) },
+      create: { tenant_id: req.tenantId, key: 'apriori_adoption_stats', value: JSON.stringify(next) }
+    });
+    const io = getIo();
+    if (io) {
+      io.to(req.tenantId).emit('association_adoption_updated', next);
+    }
+    res.json(next);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Wrapper untuk middleware Vite
 export const saasApiMiddleware = (req, res, next) => {
-  if (req.url && req.url.startsWith('/api/saas')) {
+  if (req.url && (req.url.startsWith('/api/saas') || req.url.startsWith('/api/analytics'))) {
     app(req, res, (err) => {
       if (!req.url) req.url = '/';
       next(err);

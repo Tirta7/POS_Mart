@@ -32,7 +32,7 @@ const pushApiPlugin = (): Plugin => ({
     server.middlewares.use(pushApiMiddleware())
     server.middlewares.use(manifestMiddleware)
     server.middlewares.use((req, res, next) => {
-      if (req.url?.startsWith('/api/saas')) {
+      if (req.url?.startsWith('/api/saas') || req.url?.startsWith('/api/analytics')) {
         saasApiMiddleware(req, res, next)
       } else {
         next()
@@ -58,7 +58,7 @@ const pushApiPlugin = (): Plugin => ({
     server.middlewares.use(pushApiMiddleware())
     server.middlewares.use(manifestMiddleware)
     server.middlewares.use((req, res, next) => {
-      if (req.url?.startsWith('/api/saas')) {
+      if (req.url?.startsWith('/api/saas') || req.url?.startsWith('/api/analytics')) {
         saasApiMiddleware(req, res, next)
       } else {
         next()

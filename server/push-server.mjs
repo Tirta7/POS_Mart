@@ -47,7 +47,7 @@ const server = http.createServer((req, res) => {
     });
   };
 
-  if (req.url?.startsWith('/api/saas')) {
+  if (req.url?.startsWith('/api/saas') || req.url?.startsWith('/api/analytics')) {
     saasApi(req, res, runNext);
   } else {
     runNext();

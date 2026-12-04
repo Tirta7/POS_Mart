@@ -32,12 +32,17 @@ import QuickRestockModal from './components/QuickRestockModal';
 import { sendCfdUpdate, subscribeCfd } from './utils/cfdSync';
 import CfdLauncherModal from './components/CfdLauncherModal';
 import DeliveryPosView from './components/DeliveryPosView';
+import { getSocket } from './utils/socket';
 import {
   runApriori,
   getCrossSellingSuggestions,
   loadPublishedAprioriConfig,
+  savePublishedAprioriConfig,
+  fetchPublishedAprioriFromServer,
+  trackAprioriAdoption,
   PUBLISHED_APRIORI_EVENT,
   type PublishedAprioriConfig,
+  type CrossSellSuggestion,
 } from './utils/apriori';
 
 /** Tanggal & jam real-time (mengikuti jam perangkat), diperbarui tiap detik. */
@@ -667,8 +672,10 @@ function App() {
     return 'Rp ' + num.toLocaleString('id-ID');
   };
 
-  // Aturan Apriori tersimpan dari Back-Office (sesuai Gambar III.3: mining terpisah dari kasir)
+  // Aturan Apriori tersimpan dari Back-Office & PostgreSQL Server (sesuai Gambar III.3)
   const [publishedApriori, setPublishedApriori] = useState<PublishedAprioriConfig | null>(() => loadPublishedAprioriConfig());
+  const [dismissedSuggestionIds, setDismissedSuggestionIds] = useState<string[]>([]);
+  const [aiAdoptedProductIds, setAiAdoptedProductIds] = useState<string[]>([]);
 
   useEffect(() => {
     const onRulesUpdated = (e: Event) => {
@@ -676,8 +683,37 @@ function App() {
       setPublishedApriori(custom.detail || loadPublishedAprioriConfig());
     };
     window.addEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
-    return () => window.removeEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
+
+    // Sinkron awal dari server PostgreSQL (/api/analytics/association/published)
+    fetchPublishedAprioriFromServer().then((res) => {
+      if (res?.publishedConfig) {
+        setPublishedApriori(res.publishedConfig);
+      }
+    });
+
+    // Real-time update lintas terminal via Socket.IO
+    const socket = getSocket();
+    const handleSocketRulesUpdated = (cfg: PublishedAprioriConfig) => {
+      if (cfg && Array.isArray(cfg.rules)) {
+        savePublishedAprioriConfig(cfg);
+        setPublishedApriori(cfg);
+      }
+    };
+    socket.on('association_rules_updated', handleSocketRulesUpdated);
+
+    return () => {
+      window.removeEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
+      socket.off('association_rules_updated', handleSocketRulesUpdated);
+    };
   }, []);
+
+  // Reset status saran ter-dismiss & adopsi saat keranjang dikosongkan
+  useEffect(() => {
+    if (cart.length === 0) {
+      if (dismissedSuggestionIds.length > 0) setDismissedSuggestionIds([]);
+      if (aiAdoptedProductIds.length > 0) setAiAdoptedProductIds([]);
+    }
+  }, [cart.length]);
 
   // Apriori AI Rules untuk Rekomendasi Cross-Selling Realtime (Wajib Lift > 1)
   const aprioriRules = useMemo(() => {
@@ -697,17 +733,28 @@ function App() {
   }, [publishedApriori, sales, storeProducts]);
 
   // Rekomendasi Cross-Selling berdasarkan item di keranjang saat ini (cek stok tersedia = fisik - reserved!)
-  const cashierSuggestions = useMemo(() => {
-    if (cart.length === 0 || aprioriRules.length === 0) return [];
-    const cartProductIds = cart.map(i => String(i.id));
+  const { cashierSuggestions, cashierStockMap } = useMemo(() => {
     const stockMap: Record<string, number> = {};
     for (const p of PRODUCTS) {
       stockMap[p.id] = p.variants && p.variants.length > 0
         ? p.variants.reduce((sum, v) => sum + Math.max(0, Number(v.availableStock) || 0), 0)
         : Math.max(0, Number(p.availableStock) || 0);
     }
-    return getCrossSellingSuggestions(cartProductIds, aprioriRules, 2, stockMap);
-  }, [cart, aprioriRules, PRODUCTS]);
+    if (cart.length === 0 || aprioriRules.length === 0) {
+      return { cashierSuggestions: [] as CrossSellSuggestion[], cashierStockMap: stockMap };
+    }
+    const cartProductIds = cart.map(i => String(i.id));
+    return {
+      cashierSuggestions: getCrossSellingSuggestions(
+        cartProductIds,
+        aprioriRules,
+        2,
+        stockMap,
+        new Set(dismissedSuggestionIds)
+      ),
+      cashierStockMap: stockMap,
+    };
+  }, [cart, aprioriRules, PRODUCTS, dismissedSuggestionIds]);
 
   // Synchronize state with Customer Facing Display (CFD) in real-time
   const emitCfdState = useCallback((override?: any) => {
@@ -2499,42 +2546,84 @@ function App() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 800, color: '#92400e' }}>
                     <Sparkles size={13} className="text-amber-500" />
-                    <span>Saran AI Kasir (Cross-Selling)</span>
+                    <span>Saran AI Kasir (Lift &gt; 1)</span>
                   </div>
-                  <span style={{ fontSize: '9.5px', background: '#f59e0b', color: '#ffffff', fontWeight: 700, padding: '1px 5px', borderRadius: '4px' }}>
-                    Apriori
+                  <span style={{ fontSize: '9.5px', background: publishedApriori?.syncedFromServer ? '#0f172a' : '#f59e0b', color: '#ffffff', fontWeight: 700, padding: '1px 6px', borderRadius: '4px' }}>
+                    {publishedApriori?.syncedFromServer ? 'Apriori • Synced' : 'Apriori'}
                   </span>
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {cashierSuggestions.map((sug: any) => {
+                  {cashierSuggestions.map((sug: CrossSellSuggestion) => {
                     const matchedProd = PRODUCTS.find(p => p.id === sug.productId);
                     if (!matchedProd) return null;
+                    const remStock = cashierStockMap[sug.productId] ?? matchedProd.availableStock ?? 0;
+                    const isBundle = sug.strategyType === 'BUNDLING';
                     return (
                       <div key={sug.productId} style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        background: '#ffffff', padding: '6px 10px', borderRadius: '8px',
-                        border: '1px solid #fef08a'
+                        background: '#ffffff', padding: '7px 9px', borderRadius: '9px',
+                        border: '1px solid #fef08a', gap: '6px'
                       }}>
-                        <div style={{ flex: 1, minWidth: 0, paddingRight: '8px' }}>
-                          <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {matchedProd.name}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '2px' }}>
+                            <span style={{
+                              fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
+                              background: isBundle ? '#f3e8ff' : '#dcfce7',
+                              color: isBundle ? '#6b21a8' : '#166534',
+                              whiteSpace: 'nowrap', flexShrink: 0
+                            }}>
+                              {isBundle ? 'Bundling' : 'Cross-Sell'}
+                            </span>
+                            <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {matchedProd.name}
+                            </div>
                           </div>
-                          <div style={{ fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
-                            {formatIDR(matchedProd.price)} • Keyakinan: {(sug.confidence * 100).toFixed(0)}% • Lift: {sug.lift.toFixed(2)}x
+                          <div style={{ fontSize: '10px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: '2px' }}>
+                            {sug.reason}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: '#d97706', fontWeight: 600 }}>
+                            <span>{formatIDR(matchedProd.price)}</span>
+                            <span>• Conf {(sug.confidence * 100).toFixed(0)}%</span>
+                            <span>• Lift {sug.lift.toFixed(2)}x</span>
+                            <span style={{
+                              fontSize: '9.5px', fontWeight: 700, padding: '0px 5px', borderRadius: '4px',
+                              background: remStock <= 3 ? '#fee2e2' : '#f0fdf4',
+                              color: remStock <= 3 ? '#b91c1c' : '#15803d'
+                            }}>
+                              Stok: {remStock}
+                            </span>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleProductClick(matchedProd)}
-                          style={{
-                            background: '#d97706', color: '#ffffff', border: 'none',
-                            padding: '4px 8px', borderRadius: '6px', fontSize: '10.5px',
-                            fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px'
-                          }}
-                        >
-                          <Plus size={11} /> Tambah
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAiAdoptedProductIds(prev => prev.includes(matchedProd.id) ? prev : [...prev, matchedProd.id]);
+                              trackAprioriAdoption({ addedIncrement: 1 });
+                              handleProductClick(matchedProd);
+                            }}
+                            style={{
+                              background: '#d97706', color: '#ffffff', border: 'none',
+                              padding: '5px 8px', borderRadius: '6px', fontSize: '10.5px',
+                              fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px'
+                            }}
+                          >
+                            <Plus size={11} /> Tambah
+                          </button>
+                          <button
+                            type="button"
+                            title="Abaikan saran ini untuk transaksi sekarang"
+                            onClick={() => setDismissedSuggestionIds(prev => prev.includes(sug.productId) ? prev : [...prev, sug.productId])}
+                            style={{
+                              background: '#f8fafc', color: '#94a3b8', border: '1px solid #e2e8f0',
+                              width: '22px', height: '24px', borderRadius: '6px', cursor: 'pointer',
+                              display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0
+                            }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -3133,6 +3222,16 @@ function App() {
                   }))
                 };
                 await addSale(sale);
+
+                // Catat adopsi rekomendasi AI Apriori bila ada item saran kasir yang ikut di-checkout
+                const checkedOutAiCount = new Set(
+                  cart.filter(i => aiAdoptedProductIds.includes(i.id)).map(i => i.id)
+                ).size;
+                if (checkedOutAiCount > 0) {
+                  trackAprioriAdoption({ checkedOutIncrement: checkedOutAiCount });
+                }
+                setAiAdoptedProductIds([]);
+                setDismissedSuggestionIds([]);
 
                 // Web Push "Uang Masuk" ke semua device yang mengaktifkan notifikasi
                 sendSaleNotification(sale, selectedCustomer?.name, currentUser?.name);
