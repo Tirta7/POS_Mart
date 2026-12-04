@@ -2937,6 +2937,39 @@ app.post('/api/analytics/association/track-adoption', async (req, res) => {
   }
 });
 
+// ==========================================
+// ENDPOINT PAKET BUNDLE PRODUK (TERINTEGRASI AI APRIORI)
+// ==========================================
+app.get('/api/analytics/bundles', async (req, res) => {
+  try {
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'product_bundles' } }
+    });
+    const bundles = draft ? JSON.parse(draft.value) : [];
+    res.json({ bundles: Array.isArray(bundles) ? bundles : [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/analytics/bundles', async (req, res) => {
+  try {
+    const bundles = Array.isArray(req.body?.bundles) ? req.body.bundles : [];
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'product_bundles' } },
+      update: { value: JSON.stringify(bundles) },
+      create: { tenant_id: req.tenantId, key: 'product_bundles', value: JSON.stringify(bundles) }
+    });
+    const io = getIo();
+    if (io) {
+      io.to(req.tenantId).emit('product_bundles_updated', bundles);
+    }
+    res.json({ success: true, bundles });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Wrapper untuk middleware Vite
 export const saasApiMiddleware = (req, res, next) => {
   if (req.url && (req.url.startsWith('/api/saas') || req.url.startsWith('/api/analytics'))) {

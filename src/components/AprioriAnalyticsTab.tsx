@@ -19,6 +19,14 @@ import {
   type ShelfGraphCluster,
 } from '../utils/apriori';
 import { getSocket } from '../utils/socket';
+import { BundleManagerModal, type BundlePrefillDraft } from './BundleManagerModal';
+import {
+  loadLocalBundles,
+  fetchBundlesFromServer,
+  saveLocalBundles,
+  BUNDLES_UPDATED_EVENT,
+  type ProductBundle,
+} from '../utils/bundles';
 import {
   Sparkles, TrendingUp, Layers, ShoppingBag,
   ArrowRight, Download, CheckCircle2, AlertCircle, Info,
@@ -76,9 +84,12 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedRule]);
 
-  // Bundling Discount Calculator & Promo Copy State
+  // Bundling Discount Calculator, Promo Copy & Bundle Manager State
   const [bundleDiscountPct, setBundleDiscountPct] = useState<number>(10);
   const [copiedPromoIdx, setCopiedPromoIdx] = useState<number | null>(null);
+  const [officialBundles, setOfficialBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
+  const [isBundleModalOpen, setIsBundleModalOpen] = useState<boolean>(false);
+  const [bundlePrefillDraft, setBundlePrefillDraft] = useState<BundlePrefillDraft | null>(null);
 
   // Simulator State
   const [simCart, setSimCart] = useState<string[]>([]);
@@ -156,8 +167,15 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     };
   }, [minSupportPct, minConfidencePct, timeFilter, splitMode, onlyPositiveLift, minTwoOccurrences, useTimeDecay, serverRefreshTick, sales.length]);
 
-  // Listen real-time Socket.IO events (checkout baru, rules dipublikasikan, adopsi kasir AI)
+  // Listen real-time Socket.IO events (checkout baru, rules dipublikasikan, adopsi kasir AI, paket bundle)
   useEffect(() => {
+    fetchBundlesFromServer().then(setOfficialBundles);
+    const onBundlesEvent = (e: Event) => {
+      const custom = e as CustomEvent<ProductBundle[]>;
+      if (Array.isArray(custom.detail)) setOfficialBundles(custom.detail);
+    };
+    window.addEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
+
     const socket = getSocket();
     const onRulesUpdated = (cfg: PublishedAprioriConfig) => {
       if (cfg && Array.isArray(cfg.rules)) {
@@ -171,13 +189,22 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     const onSaleCompleted = () => {
       setServerRefreshTick(t => t + 1);
     };
+    const onBundlesSocket = (bundles: ProductBundle[]) => {
+      if (Array.isArray(bundles)) {
+        saveLocalBundles(bundles);
+        setOfficialBundles(bundles);
+      }
+    };
     socket.on('association_rules_updated', onRulesUpdated);
     socket.on('association_adoption_updated', onAdoptionUpdated);
     socket.on('sale_completed', onSaleCompleted);
+    socket.on('product_bundles_updated', onBundlesSocket);
     return () => {
+      window.removeEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
       socket.off('association_rules_updated', onRulesUpdated);
       socket.off('association_adoption_updated', onAdoptionUpdated);
       socket.off('sale_completed', onSaleCompleted);
+      socket.off('product_bundles_updated', onBundlesSocket);
     };
   }, []);
 
@@ -373,20 +400,29 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
     return buildShelfGraphClusters(validPositiveRules, 8);
   }, [validPositiveRules]);
 
-  // 2) Rancangan Paket Bundling Promo + Analisis Profitabilitas Margin & Batas Aman Diskon
+  // 2) Rancangan Paket Bundling Promo (Deduplikasi permutasi itemset identik + Analisis Profitabilitas)
   const bundlingPackages = useMemo(() => {
-    const candidates = [...validPositiveRules]
-      .sort((a, b) => (b.lift * b.confidence) - (a.lift * a.confidence))
-      .slice(0, 6);
+    const sorted = [...validPositiveRules].sort((a, b) => (b.lift * b.confidence) - (a.lift * a.confidence));
+    const uniqueCandidates: Array<{ rule: AssociationRule; itemIds: string[] }> = [];
+    const seenKeys = new Set<string>();
 
-    return candidates.map((rule, idx) => {
-      const itemIds = Array.from(new Set([...rule.antecedent, ...rule.consequent]));
+    for (const rule of sorted) {
+      const itemIds = Array.from(new Set([...rule.antecedent, ...rule.consequent])).sort();
+      const key = itemIds.join('|');
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      uniqueCandidates.push({ rule, itemIds });
+      if (uniqueCandidates.length >= 6) break;
+    }
+
+    return uniqueCandidates.map(({ rule, itemIds }, idx) => {
       const itemNames = itemIds.map(id => productNameMap[id] || id);
       const profit = analyzeBundleProfitability(itemIds, productPriceMap, productCostMap, bundleDiscountPct);
       const allInStock = itemIds.every(id => (productStockMap[id] ?? 0) > 0);
       return {
         idx,
         rule,
+        itemIds,
         itemNames,
         ...profit,
         allInStock,
@@ -1411,23 +1447,37 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#f1f5f9', padding: '4px 8px', borderRadius: '9px' }}>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>Diskon Paket:</span>
-                        {[5, 10, 15].map(pct => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() => setBundleDiscountPct(pct)}
-                            style={{
-                              border: 'none',
-                              background: bundleDiscountPct === pct ? '#7c3aed' : '#ffffff',
-                              color: bundleDiscountPct === pct ? '#ffffff' : '#334155',
-                              fontSize: '11px', fontWeight: 800, padding: '4px 9px', borderRadius: '6px', cursor: 'pointer'
-                            }}
-                          >
-                            {pct}%
-                          </button>
-                        ))}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#f1f5f9', padding: '4px 8px', borderRadius: '9px' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>Diskon Paket:</span>
+                          {[5, 10, 15].map(pct => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => setBundleDiscountPct(pct)}
+                              style={{
+                                border: 'none',
+                                background: bundleDiscountPct === pct ? '#7c3aed' : '#ffffff',
+                                color: bundleDiscountPct === pct ? '#ffffff' : '#334155',
+                                fontSize: '11px', fontWeight: 800, padding: '4px 9px', borderRadius: '6px', cursor: 'pointer'
+                              }}
+                            >
+                              {pct}%
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { setBundlePrefillDraft(null); setIsBundleModalOpen(true); }}
+                          style={{
+                            background: '#7c3aed', color: '#ffffff', border: 'none',
+                            padding: '6px 12px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 800,
+                            cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px'
+                          }}
+                        >
+                          <Package size={13} />
+                          <span>Kelola Paket Bundle ({officialBundles.filter(b => b.isActive).length})</span>
+                        </button>
                       </div>
                     </div>
 
@@ -1435,6 +1485,9 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                       {bundlingPackages.map(pkg => {
                         const promoText = `PAKET HEMAT (${pkg.rule.lift.toFixed(2)}x Korelasi): ${pkg.itemNames.join(' + ')} hanya ${formatIDR(pkg.promoPrice)} (Hemat ${bundleDiscountPct}% / ${formatIDR(pkg.discountAmount)} dari harga normal ${formatIDR(pkg.normalPrice)})!`;
                         const isCopied = copiedPromoIdx === pkg.idx;
+                        const safeTargetPrice = !pkg.isProfitable && pkg.maxSafeDiscountPct > 0
+                          ? Math.round(pkg.normalPrice * (1 - Math.max(1, pkg.maxSafeDiscountPct - 2) / 100))
+                          : pkg.promoPrice;
                         return (
                           <div key={pkg.idx} style={{
                             background: 'linear-gradient(180deg, #faf5ff 0%, #ffffff 100%)',
@@ -1459,40 +1512,69 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                               </div>
                             </div>
 
-                            <div style={{ borderTop: '1px dashed #e9d5ff', paddingTop: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '8px' }}>
-                              <div>
-                                <div style={{ fontSize: '10.5px', color: '#94a3b8', textDecoration: 'line-through' }}>
-                                  Normal: {formatIDR(pkg.normalPrice)}
-                                </div>
-                                <div style={{ fontSize: '15px', fontWeight: 900, color: '#7c3aed' }}>
-                                  {formatIDR(pkg.promoPrice)}
-                                </div>
-                                {pkg.totalCost > 0 && (
-                                  <div style={{
-                                    fontSize: '10px', fontWeight: 800, marginTop: '2px',
-                                    color: pkg.isProfitable ? '#15803d' : '#dc2626'
-                                  }}>
-                                    {pkg.isProfitable
-                                      ? `Laba Paket: +${formatIDR(pkg.netProfit)} (${pkg.marginPct}%)`
-                                      : `⚠ Margin Minus! Aman max ${pkg.maxSafeDiscountPct}%`}
+                            <div style={{ borderTop: '1px dashed #e9d5ff', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '8px' }}>
+                                <div>
+                                  <div style={{ fontSize: '10.5px', color: '#94a3b8', textDecoration: 'line-through' }}>
+                                    Normal: {formatIDR(pkg.normalPrice)}
                                   </div>
-                                )}
+                                  <div style={{ fontSize: '15px', fontWeight: 900, color: '#7c3aed' }}>
+                                    {formatIDR(pkg.promoPrice)}
+                                  </div>
+                                  {pkg.totalCost > 0 && (
+                                    <div style={{
+                                      fontSize: '10px', fontWeight: 800, marginTop: '2px',
+                                      color: pkg.isProfitable ? '#15803d' : '#dc2626'
+                                    }}>
+                                      {pkg.isProfitable
+                                        ? `Laba Paket: +${formatIDR(pkg.netProfit)} (${pkg.marginPct}%)`
+                                        : `⚠ Margin Minus! Aman max ${pkg.maxSafeDiscountPct}%`}
+                                    </div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(promoText).catch(() => {});
+                                    setCopiedPromoIdx(pkg.idx);
+                                    setTimeout(() => setCopiedPromoIdx(null), 2000);
+                                  }}
+                                  style={{
+                                    background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1',
+                                    padding: '5px 8px', borderRadius: '7px', fontSize: '10.5px', fontWeight: 700,
+                                    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                                  }}
+                                >
+                                  {isCopied ? <Check size={11} color="#16a34a" /> : <Copy size={11} />}
+                                  <span>{isCopied ? 'Tersalin' : 'Salin'}</span>
+                                </button>
                               </div>
+
                               <button
                                 type="button"
                                 onClick={() => {
-                                  navigator.clipboard?.writeText(promoText).catch(() => {});
-                                  setCopiedPromoIdx(pkg.idx);
-                                  setTimeout(() => setCopiedPromoIdx(null), 2000);
+                                  setBundlePrefillDraft({
+                                    name: `Paket ${pkg.itemNames.slice(0, 2).join(' + ')}${pkg.itemNames.length > 2 ? ' + Lainnya' : ''}`,
+                                    items: pkg.itemIds.map(id => ({
+                                      productId: id,
+                                      productName: productNameMap[id] || id,
+                                      qty: 1,
+                                    })),
+                                    bundlePrice: safeTargetPrice,
+                                    discountPct: bundleDiscountPct,
+                                    source: 'AI_APRIORI',
+                                    aiLift: pkg.rule.lift,
+                                  });
+                                  setIsBundleModalOpen(true);
                                 }}
                                 style={{
-                                  background: isCopied ? '#16a34a' : '#0f172a', color: '#ffffff', border: 'none',
-                                  padding: '6px 10px', borderRadius: '7px', fontSize: '11px', fontWeight: 700,
-                                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                                  width: '100%', background: '#7c3aed', color: '#ffffff', border: 'none',
+                                  padding: '7px 10px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 800,
+                                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px'
                                 }}
                               >
-                                {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                                <span>{isCopied ? 'Tersalin!' : 'Salin Promo'}</span>
+                                <Sparkles size={12} />
+                                <span>Jadikan Paket Resmi Kasir</span>
                               </button>
                             </div>
                           </div>
@@ -2231,6 +2313,16 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
           </div>
         );
       })()}
+
+      {/* Modal Manajemen Paket Bundle Resmi */}
+      <BundleManagerModal
+        isOpen={isBundleModalOpen}
+        onClose={() => { setIsBundleModalOpen(false); setBundlePrefillDraft(null); }}
+        products={products}
+        bundles={officialBundles}
+        onBundlesChanged={setOfficialBundles}
+        initialDraft={bundlePrefillDraft}
+      />
     </div>
   );
 };

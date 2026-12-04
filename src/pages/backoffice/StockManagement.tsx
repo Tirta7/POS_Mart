@@ -1,7 +1,16 @@
-import React, { useState, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useDraftStore } from '../../store/useDraftStore';
+import { BundleManagerModal } from '../../components/BundleManagerModal';
+import {
+  loadLocalBundles,
+  fetchBundlesFromServer,
+  saveLocalBundles,
+  BUNDLES_UPDATED_EVENT,
+  type ProductBundle,
+} from '../../utils/bundles';
+import { getSocket } from '../../utils/socket';
 
 import { 
   Plus, Save, CheckCircle, PackageCheck, Edit2, Trash2, X, ArrowDownToLine, 
@@ -36,6 +45,29 @@ const StockManagement: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
   const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
+  const [bundles, setBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
+  const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
+
+  useEffect(() => {
+    fetchBundlesFromServer().then(setBundles);
+    const onBundlesEvent = (e: Event) => {
+      const custom = e as CustomEvent<ProductBundle[]>;
+      if (Array.isArray(custom.detail)) setBundles(custom.detail);
+    };
+    window.addEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
+    const socket = getSocket();
+    const onBundlesSocket = (next: ProductBundle[]) => {
+      if (Array.isArray(next)) {
+        saveLocalBundles(next);
+        setBundles(next);
+      }
+    };
+    socket.on('product_bundles_updated', onBundlesSocket);
+    return () => {
+      window.removeEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
+      socket.off('product_bundles_updated', onBundlesSocket);
+    };
+  }, []);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -1262,6 +1294,19 @@ const StockManagement: React.FC = () => {
               <CheckCircle size={14} /> <span className="hide-mobile">Posting Draf</span>
             </button>
           )}
+
+          <button
+            type="button"
+            className="bo-btn bo-btn-secondary"
+            onClick={() => setIsBundleModalOpen(true)}
+            style={{
+              height: '34px', padding: '0 12px', fontSize: '12px', borderRadius: '9px',
+              backgroundColor: '#faf5ff', borderColor: '#ddd6fe', color: '#6d28d9',
+              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px'
+            }}
+          >
+            <Package size={14} /> <span>Paket Bundle ({bundles.filter(b => b.isActive).length})</span>
+          </button>
 
           <button
             type="button"
@@ -4487,6 +4532,13 @@ const StockManagement: React.FC = () => {
           </div>
         </div>
       )}
+      <BundleManagerModal
+        isOpen={isBundleModalOpen}
+        onClose={() => setIsBundleModalOpen(false)}
+        products={products}
+        bundles={bundles}
+        onBundlesChanged={setBundles}
+      />
     </div>
 
   );

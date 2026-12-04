@@ -45,6 +45,14 @@ import {
   type PublishedAprioriConfig,
   type CrossSellSuggestion,
 } from './utils/apriori';
+import {
+  loadLocalBundles,
+  fetchBundlesFromServer,
+  saveLocalBundles,
+  computeBundleMetrics,
+  BUNDLES_UPDATED_EVENT,
+  type ProductBundle,
+} from './utils/bundles';
 
 /** Tanggal & jam real-time (mengikuti jam perangkat), diperbarui tiap detik. */
 function LiveClock() {
@@ -463,8 +471,17 @@ function App() {
     };
   }, []);
 
+  const [productBundles, setProductBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
+  const activeBundles = useMemo(
+    () => productBundles.filter(b => b.isActive && b.items.length >= 2),
+    [productBundles]
+  );
+
   const CATEGORIES = [
     { id: 'all', name: cart.length > 0 ? 'PESANAN' : 'SEMUA (ALL)', icon: <LayoutGrid size={16} /> },
+    ...(activeBundles.length > 0
+      ? [{ id: '__bundles__', name: `PAKET BUNDLE (${activeBundles.length})`, icon: <Sparkles size={16} /> }]
+      : []),
     ...categories.map(cat => ({
       id: cat.toLowerCase(),
       name: cat.toUpperCase(),
@@ -688,12 +705,19 @@ function App() {
     };
     window.addEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
 
-    // Sinkron awal dari server PostgreSQL (/api/analytics/association/published)
+    // Sinkron awal dari server PostgreSQL (/api/analytics/association/published & /api/analytics/bundles)
     fetchPublishedAprioriFromServer().then((res) => {
       if (res?.publishedConfig) {
         setPublishedApriori(res.publishedConfig);
       }
     });
+    fetchBundlesFromServer().then(setProductBundles);
+
+    const onBundlesEvent = (e: Event) => {
+      const custom = e as CustomEvent<ProductBundle[]>;
+      if (Array.isArray(custom.detail)) setProductBundles(custom.detail);
+    };
+    window.addEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
 
     // Real-time update lintas terminal via Socket.IO
     const socket = getSocket();
@@ -703,11 +727,20 @@ function App() {
         setPublishedApriori(cfg);
       }
     };
+    const handleSocketBundlesUpdated = (bundles: ProductBundle[]) => {
+      if (Array.isArray(bundles)) {
+        saveLocalBundles(bundles);
+        setProductBundles(bundles);
+      }
+    };
     socket.on('association_rules_updated', handleSocketRulesUpdated);
+    socket.on('product_bundles_updated', handleSocketBundlesUpdated);
 
     return () => {
       window.removeEventListener(PUBLISHED_APRIORI_EVENT, onRulesUpdated);
+      window.removeEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
       socket.off('association_rules_updated', handleSocketRulesUpdated);
+      socket.off('product_bundles_updated', handleSocketBundlesUpdated);
     };
   }, []);
 
@@ -791,6 +824,150 @@ function App() {
       isColdStartMode: coldStart,
     };
   }, [cart, aprioriRules, PRODUCTS, sales, dismissedSuggestionIds, prioritizeProfit]);
+
+  // Paket Bundle aktif yang komponennya bersinggungan dengan isi keranjang saat ini (upsell Hemat Paket!)
+  const matchingBundleUpsells = useMemo(() => {
+    if (cart.length === 0 || activeBundles.length === 0) return [];
+    const cartProductIds = new Set(cart.map(i => String(i.id)));
+    return activeBundles
+      .map(b => ({ bundle: b, metrics: computeBundleMetrics(b, PRODUCTS) }))
+      .filter(({ bundle, metrics }) => {
+        if (metrics.availableStock <= 0 || metrics.missingProducts.length > 0) return false;
+        const alreadyFullBundle = cart.some(ci => String(ci.customPriceNote || '') === `Paket: ${bundle.name}`);
+        if (alreadyFullBundle) return false;
+        return bundle.items.some(it => cartProductIds.has(String(it.productId)));
+      })
+      .slice(0, 2);
+  }, [cart, activeBundles, PRODUCTS]);
+
+  // Tambah Paket Bundle ke keranjang (memvalidasi stok seluruh komponen & membagi harga promo proporsional ke tiap SKU agar HPP/stok akurat)
+  const handleAddBundleToCart = (bundle: ProductBundle, replaceMatchingSingles: boolean = false) => {
+    const metrics = computeBundleMetrics(bundle, PRODUCTS);
+    if (metrics.missingProducts.length > 0) {
+      sound.playScanError();
+      alert(`Produk komponen paket (${metrics.missingProducts.join(', ')}) tidak ditemukan di katalog aktif.`);
+      return;
+    }
+
+    const preparedComponents: Array<{
+      prod: any;
+      chosenVar: any | null;
+      qty: number;
+      normalUnitPrice: number;
+    }> = [];
+
+    for (const bItem of bundle.items) {
+      const prod = PRODUCTS.find(p => String(p.id) === String(bItem.productId));
+      if (!prod) {
+        sound.playScanError();
+        alert(`Produk "${bItem.productName}" tidak tersedia.`);
+        return;
+      }
+      const needQty = Math.max(1, Number(bItem.qty) || 1);
+      const chosenVar = prod.variants && prod.variants.length > 0
+        ? (prod.variants.find((v: any) => Number(v.availableStock) >= needQty) || prod.variants[0])
+        : null;
+      const avail = chosenVar ? Number(chosenVar.availableStock) || 0 : Number(prod.availableStock) || 0;
+
+      const existingBaseQty = cart
+        .filter(i => i.id === prod.id && (i.variantId || null) === (chosenVar?.id || null))
+        .reduce((sum, i) => sum + (i.qty * (i.tierMultiplier || 1)), 0);
+
+      const replaceableQty = replaceMatchingSingles
+        ? Math.min(
+            needQty,
+            cart
+              .filter(i => i.id === prod.id && !i.isCustomPrice && i.tierType !== 'BOX' && i.tierType !== 'MID')
+              .reduce((sum, i) => sum + i.qty, 0)
+          )
+        : 0;
+
+      if (existingBaseQty - replaceableQty + needQty > avail) {
+        sound.playScanError();
+        alert(`Stok "${prod.name}" tidak mencukupi untuk Paket ${bundle.name} (tersedia ${avail} ${prod.unit || 'Pcs'}).`);
+        return;
+      }
+
+      preparedComponents.push({
+        prod,
+        chosenVar,
+        qty: needQty,
+        normalUnitPrice: chosenVar ? (Number(chosenVar.price) || Number(prod.price) || 0) : (Number(prod.price) || 0),
+      });
+    }
+
+    const totalNormal = preparedComponents.reduce((s, c) => s + c.normalUnitPrice * c.qty, 0);
+    const targetTotal = Math.round(Number(bundle.bundlePrice) || totalNormal);
+    const ratio = totalNormal > 0 ? targetTotal / totalNormal : 1;
+    let allocated = 0;
+
+    setCart(prev => {
+      let nextCart = [...prev];
+
+      // Jika mode Upgrade/Lengkapi Paket, kurangi item eceran tunggal yang digabung ke paket agar tidak dobel tagih
+      if (replaceMatchingSingles) {
+        for (const comp of preparedComponents) {
+          let toDeduct = comp.qty;
+          nextCart = nextCart
+            .map(line => {
+              if (
+                toDeduct > 0 &&
+                line.id === comp.prod.id &&
+                !line.isCustomPrice &&
+                line.tierType !== 'BOX' &&
+                line.tierType !== 'MID'
+              ) {
+                const take = Math.min(toDeduct, line.qty);
+                toDeduct -= take;
+                const rem = line.qty - take;
+                return rem > 0 ? { ...line, qty: rem } : null;
+              }
+              return line;
+            })
+            .filter(Boolean) as any[];
+        }
+      }
+
+      const bundleStamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const addedLines = preparedComponents.map((comp, idx) => {
+        const isLast = idx === preparedComponents.length - 1;
+        let bundleUnitPrice: number;
+        if (!isLast) {
+          bundleUnitPrice = Math.max(0, Math.round(comp.normalUnitPrice * ratio));
+          allocated += bundleUnitPrice * comp.qty;
+        } else {
+          const remainingTotal = Math.max(0, targetTotal - allocated);
+          bundleUnitPrice = comp.qty > 1 ? Math.round(remainingTotal / comp.qty) : remainingTotal;
+        }
+
+        return {
+          ...comp.prod,
+          cartId: `BND-${bundle.id}-${comp.prod.id}-${bundleStamp}-${idx}`,
+          variantId: comp.chosenVar?.id || undefined,
+          variantName: comp.chosenVar?.name || undefined,
+          qty: comp.qty,
+          price: bundleUnitPrice,
+          originalPrice: comp.normalUnitPrice,
+          retailPrice: comp.normalUnitPrice,
+          wholesalePrice: Number(comp.prod.wholesalePrice) || 0,
+          minWholesaleQty: Number(comp.prod.minWholesaleQty) || 0,
+          isCustomPrice: true,
+          customPriceNote: `Paket: ${bundle.name}`,
+          tierType: 'RETAIL',
+          tierUnit: comp.prod.unit || 'Pcs',
+          tierMultiplier: 1,
+        };
+      });
+
+      return [...nextCart, ...addedLines];
+    });
+
+    sound.playScanSuccess();
+    setToastNotice({
+      type: 'success',
+      message: `Paket "${bundle.name}" masuk keranjang (Hemat ${formatIDR(metrics.savingsAmount)})`
+    });
+  };
 
   // Synchronize state with Customer Facing Display (CFD) in real-time
   const emitCfdState = useCallback((override?: any) => {
@@ -2202,7 +2379,73 @@ function App() {
           </div>
 
           <div className={`product-grid ${viewMode === 'compact' ? 'mode-compact' : viewMode === 'list' ? 'mode-list' : ''}`}>
-            {PRODUCTS.filter(p => {
+            {activeCat === '__bundles__' ? (
+              activeBundles
+                .filter(b => {
+                  const q = searchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return b.name.toLowerCase().includes(q) || b.items.some(it => it.productName.toLowerCase().includes(q));
+                })
+                .map(b => {
+                  const m = computeBundleMetrics(b, PRODUCTS);
+                  const outOfStock = m.availableStock <= 0 || m.missingProducts.length > 0;
+                  return (
+                    <div
+                      key={b.id}
+                      className="product-card"
+                      onClick={() => !outOfStock && handleAddBundleToCart(b, false)}
+                      style={{
+                        borderColor: outOfStock ? '#fecaca' : '#c4b5fd',
+                        background: outOfStock ? '#fff5f5' : 'linear-gradient(180deg, #faf5ff 0%, #ffffff 55%)',
+                        opacity: outOfStock ? 0.72 : 1,
+                        cursor: outOfStock ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        padding: '12px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px', marginBottom: '6px' }}>
+                        <span style={{
+                          fontSize: '10px', fontWeight: 800, background: '#7c3aed', color: '#ffffff',
+                          padding: '2px 7px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '3px'
+                        }}>
+                          <Sparkles size={10} /> PAKET -{m.discountPct}%
+                        </span>
+                        <span style={{
+                          fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '5px',
+                          background: outOfStock ? '#fee2e2' : '#dcfce7',
+                          color: outOfStock ? '#991b1b' : '#166534'
+                        }}>
+                          {outOfStock ? 'Stok Habis' : `${m.availableStock} Paket`}
+                        </span>
+                      </div>
+
+                      <div className="product-info" style={{ padding: 0 }}>
+                        <div className="product-title" style={{ marginBottom: '6px', color: '#0f172a' }}>{b.name}</div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '8px' }}>
+                          {b.items.map(it => (
+                            <span key={it.productId} style={{
+                              fontSize: '10px', fontWeight: 600, background: '#f1f5f9', color: '#334155',
+                              padding: '1px 6px', borderRadius: '4px'
+                            }}>
+                              {it.qty}× {it.productName}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="product-bottom" style={{ borderTop: '1px dashed #e9d5ff', paddingTop: '6px' }}>
+                          <span style={{ fontSize: '10.5px', color: '#94a3b8', textDecoration: 'line-through' }}>
+                            {formatIDR(m.normalPrice)}
+                          </span>
+                          <span className="product-price" style={{ color: '#7c3aed', fontWeight: 900 }}>
+                            {formatIDR(m.bundlePrice)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+            ) : PRODUCTS.filter(p => {
               const catMatch = activeCat === 'all' || p.type.toLowerCase() === activeCat.toLowerCase();
               const isSearching = searchQuery.trim().length > 0;
               
@@ -2602,6 +2845,40 @@ function App() {
           </div>
 
           <div className="payment-section">
+            {/* Smart Bundle Upsell Banner saat isi keranjang cocok dengan Paket Bundle resmi */}
+            {matchingBundleUpsells.length > 0 && (
+              <div style={{
+                margin: '0 0 8px 0', padding: '8px 10px',
+                background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
+                borderRadius: '10px', border: '1px solid #d8b4fe',
+                display: 'flex', flexDirection: 'column', gap: '5px'
+              }}>
+                {matchingBundleUpsells.map(({ bundle, metrics }) => (
+                  <div key={bundle.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: '#5b21b6', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        🎁 Upgrade ke {bundle.name}
+                      </div>
+                      <div style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 600 }}>
+                        {formatIDR(metrics.bundlePrice)} • Hemat {formatIDR(metrics.savingsAmount)} ({metrics.discountPct}%)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddBundleToCart(bundle, true)}
+                      style={{
+                        background: '#7c3aed', color: '#ffffff', border: 'none',
+                        padding: '4px 8px', borderRadius: '6px', fontSize: '10px', fontWeight: 800,
+                        cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0
+                      }}
+                    >
+                      Pakai Paket
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Real-time AI Cross-Selling Suggestion Card (Top-2 + Expandable + Collapsible) */}
             {cashierSuggestions.length > 0 && (() => {
               const visibleSuggestions = showAllSuggestions ? cashierSuggestions : cashierSuggestions.slice(0, 2);
