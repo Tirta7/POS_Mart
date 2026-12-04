@@ -627,8 +627,8 @@ function App() {
       unit: p.unit || 'Pcs',
       badge: (i + 1).toString().padStart(2, '0'),
       img: getProductImage(p.image),
-      tag: isLowStock ? 'STOK TIPIS' : (i === 0 ? 'BESTSELLER' : ''),
-      tagColor: isLowStock ? 'promo' : '',
+      tag: availableStock <= 0 ? 'STOK HABIS' : (isLowStock ? 'STOK TIPIS' : (i === 0 ? 'BESTSELLER' : '')),
+      tagColor: availableStock <= 0 ? 'out' : (isLowStock ? 'promo' : ''),
       availableStock: availableStock,  // actual available stock
       rawStock: p.stock,
       variants,
@@ -2024,7 +2024,7 @@ function App() {
             aria-label="Kamera Scan"
             style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 16px', backgroundColor: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap' }}
           >
-            <Camera size={16} /> <span className="hide-mobile">Kamera Scan</span>
+            <Camera size={16} /> <span className="hide-mobile">Kamera / AI</span>
           </button>
 
           <button 
@@ -2547,11 +2547,17 @@ function App() {
                   key={product.id}
                   className="product-card"
                   onClick={() => handleProductClick(product)}
-                  style={aiRec ? {
-                    borderColor: '#f59e0b',
-                    boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.18)',
-                    background: 'linear-gradient(180deg, #fffdf5 0%, #ffffff 42%)'
-                  } : undefined}
+                  style={
+                    product.availableStock <= 0
+                      ? { opacity: 0.72 }
+                      : aiRec
+                      ? {
+                          borderColor: '#f59e0b',
+                          boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.18)',
+                          background: 'linear-gradient(180deg, #fffdf5 0%, #ffffff 42%)'
+                        }
+                      : undefined
+                  }
                 >
                   <img 
                     src={product.img} 
@@ -2584,7 +2590,10 @@ function App() {
                         : `★ Saran AI ${(aiRec.confidence * 100).toFixed(0)}%`}
                     </div>
                   ) : product.tag && (
-                    <div className={`product-badge ${product.tagColor === 'promo' ? 'promo' : ''}`}>
+                    <div
+                      className={`product-badge ${product.tagColor === 'promo' ? 'promo' : ''}`}
+                      style={product.tagColor === 'out' ? { background: '#dc2626', color: '#ffffff' } : undefined}
+                    >
                       {product.tag}
                     </div>
                   )}
@@ -2643,8 +2652,12 @@ function App() {
                         Stok: {product.availableStock} {product.unit}
                       </span>
                     </div>
-                    <div className="product-bottom">
-                      <span className="product-category" title={product.type}>{product.type}</span>
+                    <div className="product-bottom" style={{ justifyContent: product.wholesalePrice > 0 ? 'space-between' : 'flex-end' }}>
+                      {product.wholesalePrice > 0 && (
+                        <span style={{ fontSize: '9.5px', fontWeight: 700, color: '#0284c7', background: '#e0f2fe', padding: '1px 5px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
+                          Grosir
+                        </span>
+                      )}
                       <span className="product-price">
                         {formatIDR(product.price)}
                         <span style={{ fontSize: '10px', color: '#94a3b8', fontWeight: 'normal' }}>/{product.unit}</span>
@@ -2708,6 +2721,55 @@ function App() {
           </div>
 
           <div className="cart-list">
+            {cart.length === 0 && (
+              <div style={{
+                height: '100%', minHeight: '220px', display: 'flex', flexDirection: 'column',
+                alignItems: 'center', justifyContent: 'center', textAlign: 'center',
+                padding: '24px 18px', gap: '10px', color: '#94a3b8'
+              }}>
+                <div style={{
+                  width: '54px', height: '54px', borderRadius: '16px',
+                  background: '#f8fafc', border: '1px solid #e2e8f0',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#cbd5e1'
+                }}>
+                  <ShoppingCart size={26} />
+                </div>
+                <div>
+                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#475569' }}>
+                    Keranjang Masih Kosong
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '3px', lineHeight: 1.45 }}>
+                    Pilih produk di kiri, scan barcode, atau gunakan Deteksi Visual AI.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '4px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setCameraScannerOpen(true)}
+                    style={{
+                      background: '#faf5ff', color: '#6d28d9', border: '1px solid #ddd6fe',
+                      padding: '6px 11px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 700,
+                      cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px'
+                    }}
+                  >
+                    <Camera size={13} /> <span>Scan / Visual AI</span>
+                  </button>
+                  {activeBundles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveCat('__bundles__')}
+                      style={{
+                        background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a',
+                        padding: '6px 11px', borderRadius: '8px', fontSize: '11.5px', fontWeight: 700,
+                        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px'
+                      }}
+                    >
+                      <Sparkles size={13} /> <span>Paket Bundle ({activeBundles.length})</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {cart.map(item => (
               <div key={item.cartId} className="cart-item">
                 <div className="item-details">

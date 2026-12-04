@@ -386,7 +386,7 @@ body {
 .product-num {
   position: absolute;
   top: 0.5rem;
-  right: 0.5rem;
+  right: 2.4rem;
   background: rgba(15, 23, 42, 0.7);
   backdrop-filter: blur(4px);
   color: white;
