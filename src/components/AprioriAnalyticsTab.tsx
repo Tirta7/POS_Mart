@@ -63,6 +63,15 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const [selectedRule, setSelectedRule] = useState<AssociationRule | null>(null);
   const [hoveredScatterIdx, setHoveredScatterIdx] = useState<number | null>(null);
 
+  useEffect(() => {
+    if (!selectedRule) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedRule(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedRule]);
+
   // Bundling Discount Calculator & Promo Copy State
   const [bundleDiscountPct, setBundleDiscountPct] = useState<number>(10);
   const [copiedPromoIdx, setCopiedPromoIdx] = useState<number | null>(null);
@@ -1911,123 +1920,247 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       {/* =====================================================================
           MODAL DETAIL ATURAN ASOSIASI (PERSAMAAN II.1, II.2, II.3 + UJI 20%)
           ===================================================================== */}
-      {selectedRule && (
-        <div style={{
-          position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)',
-          backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          zIndex: 9999, padding: '16px'
-        }}>
-          <div style={{
-            background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '560px',
-            overflow: 'hidden', boxShadow: '0 20px 40px rgba(0,0,0,0.2)', border: '1px solid #e2e8f0'
-          }}>
-            <div style={{
-              background: '#0f172a', color: '#ffffff', padding: '14px 18px',
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: 800 }}>
-                <Sparkles size={16} color="#fbbf24" />
-                <span>Rincian Rumus Persamaan (II.1)–(II.3) &amp; Evaluasi</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedRule(null)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '2px' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+      {selectedRule && (() => {
+        const N = Math.max(1, aprioriResult.analyzedTransactions);
+        const xyCount = Math.round(selectedRule.support * N);
+        const xCount = Math.round(selectedRule.antecedentSupport * N);
+        const yCount = Math.round(selectedRule.consequentSupport * N);
+        const isStrong = selectedRule.lift >= 1.5;
+        const isPositive = selectedRule.lift > 1.0;
 
-            <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: '6px' }}>
-                  Formulasi Aturan Asosiasi (X ⇒ Y):
-                </div>
-                <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                  <span style={{ color: '#be123c' }}>{selectedRule.antecedentNames.join(' + ')}</span>
-                  <ArrowRight size={14} color="#64748b" />
-                  <span style={{ color: '#15803d' }}>{selectedRule.consequentNames.join(' + ')}</span>
-                </div>
-              </div>
-
-              {/* 3 Main Equations */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '10px' }}>
-                <div style={{ background: '#f1f5f9', padding: '10px', borderRadius: '8px', textAlign: 'center' }}>
-                  <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 800 }}>SUPPORT (II.1)</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
-                    {(selectedRule.support * 100).toFixed(2)}%
-                  </div>
-                  <div style={{ fontSize: '9.5px', color: '#64748b' }}>P(X ∪ Y)</div>
-                </div>
-
-                <div style={{ background: '#fef3c7', padding: '10px', borderRadius: '8px', textAlign: 'center' }}>
-                  <div style={{ fontSize: '10px', color: '#b45309', fontWeight: 800 }}>CONFIDENCE (II.2)</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#b45309', marginTop: '2px' }}>
-                    {(selectedRule.confidence * 100).toFixed(2)}%
-                  </div>
-                  <div style={{ fontSize: '9.5px', color: '#b45309' }}>
-                    {(selectedRule.support * 100).toFixed(1)}% ÷ {(selectedRule.antecedentSupport * 100).toFixed(1)}%
-                  </div>
-                </div>
-
-                <div style={{
-                  background: selectedRule.lift > 1.0 ? '#ede9fe' : '#fee2e2',
-                  padding: '10px', borderRadius: '8px', textAlign: 'center'
-                }}>
-                  <div style={{ fontSize: '10px', color: selectedRule.lift > 1.0 ? '#6d28d9' : '#dc2626', fontWeight: 800 }}>
-                    LIFT RATIO (II.3)
-                  </div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: selectedRule.lift > 1.0 ? '#6d28d9' : '#dc2626', marginTop: '2px' }}>
-                    {selectedRule.lift.toFixed(2)}x
-                  </div>
-                  <div style={{ fontSize: '9.5px', color: selectedRule.lift > 1.0 ? '#6d28d9' : '#dc2626' }}>
-                    {(selectedRule.confidence * 100).toFixed(1)}% ÷ {(selectedRule.consequentSupport * 100).toFixed(1)}%
-                  </div>
-                </div>
-              </div>
-
-              {/* 80:20 Test Set Validation Breakdown */}
-              {splitMode === 'chronological_80_20' && selectedRule.testLift !== undefined && (
-                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '10px 12px', borderRadius: '10px', fontSize: '12px', color: '#1e3a8a' }}>
-                  <div style={{ fontWeight: 800, marginBottom: '3px' }}>Hasil Validasi pada 20% Data Uji Kronologis ({prep.testTransactions} nota terbaru):</div>
-                  Kecocokan: <b>{selectedRule.testMatchCount} nota</b> • Support Uji: <b>{((selectedRule.testSupport || 0) * 100).toFixed(1)}%</b> • Confidence Uji: <b>{((selectedRule.testConfidence || 0) * 100).toFixed(1)}%</b> • Lift Uji: <b>{selectedRule.testLift.toFixed(2)}x</b>
-                </div>
-              )}
-
-              {/* Interpretation Box */}
+        return (
+          <div
+            onClick={() => setSelectedRule(null)}
+            style={{
+              position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.62)',
+              backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              zIndex: 9999, padding: '16px'
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '620px',
+                maxHeight: '90vh', display: 'flex', flexDirection: 'column',
+                overflow: 'hidden', boxShadow: '0 24px 48px rgba(0,0,0,0.24)', border: '1px solid #e2e8f0'
+              }}
+            >
+              {/* Modal Header */}
               <div style={{
-                background: selectedRule.lift > 1.0 ? '#f0fdf4' : '#fef2f2',
-                border: `1px solid ${selectedRule.lift > 1.0 ? '#bbf7d0' : '#fecaca'}`,
-                padding: '12px', borderRadius: '10px'
+                background: '#0f172a', color: '#ffffff', padding: '14px 18px',
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexShrink: 0
               }}>
-                <div style={{
-                  fontSize: '11px', fontWeight: 800,
-                  color: selectedRule.lift > 1.0 ? '#15803d' : '#b91c1c',
-                  textTransform: 'uppercase', marginBottom: '4px'
-                }}>
-                  Interpretasi &amp; Keputusan Sistem:
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: 800, flexWrap: 'wrap' }}>
+                  <Sparkles size={16} color="#fbbf24" />
+                  <span>Rincian Rumus Persamaan (II.1)–(II.3) &amp; Evaluasi</span>
                 </div>
-                <p style={{ fontSize: '12px', color: selectedRule.lift > 1.0 ? '#166534' : '#991b1b', margin: 0, lineHeight: 1.5 }}>
-                  {selectedRule.interpretation}
-                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  <span style={{
+                    fontSize: '10.5px', fontWeight: 800, padding: '3px 9px', borderRadius: '999px',
+                    background: isStrong ? '#7c3aed' : isPositive ? '#059669' : '#dc2626',
+                    color: '#ffffff'
+                  }}>
+                    {isStrong ? 'Bundling Promo' : isPositive ? 'Cross-Selling' : 'Ditolak (Lift ≤ 1)'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Tutup modal"
+                    onClick={() => setSelectedRule(null)}
+                    style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '2px', display: 'flex' }}
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '4px' }}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRule(null)}
-                  style={{
-                    background: '#0f172a', color: '#ffffff', border: 'none',
-                    padding: '8px 16px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
-                  }}
-                >
-                  Tutup Rincian
-                </button>
+              {/* Scrollable Modal Body */}
+              <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
+                {/* Formulasi Aturan X -> Y dengan Harga & Stok */}
+                <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: '8px' }}>
+                    Formulasi Aturan Asosiasi (Jika Membeli X ⇒ Maka Membeli Y):
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                    {selectedRule.antecedent.map((id, i) => (
+                      <span key={`ant-${id}-${i}`} style={{
+                        background: '#fff1f2', color: '#be123c', border: '1px solid #fecdd3',
+                        padding: '4px 9px', borderRadius: '7px', fontSize: '12px', fontWeight: 800,
+                        display: 'inline-flex', alignItems: 'center', gap: '5px'
+                      }}>
+                        <span>{selectedRule.antecedentNames[i] || id}</span>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#9f1239', opacity: 0.85 }}>
+                          ({formatIDR(productPriceMap[id] || 0)})
+                        </span>
+                      </span>
+                    ))}
+                    <ArrowRight size={15} color="#475569" style={{ flexShrink: 0 }} />
+                    {selectedRule.consequent.map((id, i) => {
+                      const remStock = productStockMap[id] ?? 0;
+                      return (
+                        <span key={`con-${id}-${i}`} style={{
+                          background: '#f0fdf4', color: '#15803d', border: '1px solid #bbf7d0',
+                          padding: '4px 9px', borderRadius: '7px', fontSize: '12px', fontWeight: 800,
+                          display: 'inline-flex', alignItems: 'center', gap: '6px'
+                        }}>
+                          <span>{selectedRule.consequentNames[i] || id}</span>
+                          <span style={{
+                            fontSize: '10px', fontWeight: 700, padding: '1px 5px', borderRadius: '4px',
+                            background: remStock > 0 ? '#dcfce7' : '#fee2e2',
+                            color: remStock > 0 ? '#166534' : '#b91c1c'
+                          }}>
+                            Stok: {remStock}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3 Main Equations with Symbolic Formula + Concrete Counts */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '11px', borderRadius: '10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '10px', color: '#475569', fontWeight: 800 }}>SUPPORT (PERS. II.1)</div>
+                    <div style={{ fontSize: '18px', fontWeight: 900, color: '#0f172a', marginTop: '3px' }}>
+                      {(selectedRule.support * 100).toFixed(2)}%
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, marginTop: '3px' }}>
+                      P(X ∪ Y) = Count(X ∪ Y) ÷ N
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#334155', marginTop: '2px' }}>
+                      {xyCount} ÷ {N} nota latih
+                    </div>
+                  </div>
+
+                  <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '11px', borderRadius: '10px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '10px', color: '#b45309', fontWeight: 800 }}>CONFIDENCE (PERS. II.2)</div>
+                    <div style={{ fontSize: '18px', fontWeight: 900, color: '#b45309', marginTop: '3px' }}>
+                      {(selectedRule.confidence * 100).toFixed(2)}%
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#92400e', fontWeight: 700, marginTop: '3px' }}>
+                      P(Y | X) = P(X ∪ Y) ÷ P(X)
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#b45309', marginTop: '2px' }}>
+                      {(selectedRule.support * 100).toFixed(1)}% ÷ {(selectedRule.antecedentSupport * 100).toFixed(1)}% ({xyCount}/{Math.max(1, xCount)} beli X)
+                    </div>
+                  </div>
+
+                  <div style={{
+                    background: isPositive ? '#f5f3ff' : '#fef2f2',
+                    border: `1px solid ${isPositive ? '#ddd6fe' : '#fecaca'}`,
+                    padding: '11px', borderRadius: '10px', textAlign: 'center'
+                  }}>
+                    <div style={{ fontSize: '10px', color: isPositive ? '#6d28d9' : '#dc2626', fontWeight: 800 }}>
+                      LIFT RATIO (PERS. II.3)
+                    </div>
+                    <div style={{ fontSize: '18px', fontWeight: 900, color: isPositive ? '#6d28d9' : '#dc2626', marginTop: '3px' }}>
+                      {selectedRule.lift.toFixed(2)}x
+                    </div>
+                    <div style={{ fontSize: '10px', color: isPositive ? '#5b21b6' : '#991b1b', fontWeight: 700, marginTop: '3px' }}>
+                      Conf(X ⇒ Y) ÷ P(Y)
+                    </div>
+                    <div style={{ fontSize: '10px', color: isPositive ? '#6d28d9' : '#dc2626', marginTop: '2px' }}>
+                      {(selectedRule.confidence * 100).toFixed(1)}% ÷ {(selectedRule.consequentSupport * 100).toFixed(1)}% ({yCount}/{N} beli Y)
+                    </div>
+                  </div>
+                </div>
+
+                {/* Small-sample overfitting caution when rule only occurred once */}
+                {xyCount <= 1 && (
+                  <div style={{
+                    background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e',
+                    padding: '9px 12px', borderRadius: '9px', fontSize: '11.5px', lineHeight: 1.45,
+                    display: 'flex', alignItems: 'flex-start', gap: '8px'
+                  }}>
+                    <AlertCircle size={15} color="#d97706" style={{ flexShrink: 0, marginTop: '1px' }} />
+                    <span>
+                      <b>Catatan Sampel Kecil ({xyCount} kemunculan):</b> Aturan ini terbentuk dari 1 keranjang pada data latih sehingga <i>Confidence</i> 100% masih bersifat awal. Aktifkan filter <b>&quot;Min. ≥ 2× Beli&quot;</b> saat transaksi multi-item sudah mencukupi.
+                    </span>
+                  </div>
+                )}
+
+                {/* 80:20 Test Set Validation Breakdown (Selalu Tampil Informatif saat Mode Split 80:20) */}
+                {splitMode === 'chronological_80_20' && (
+                  <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '10px 12px', borderRadius: '10px', fontSize: '12px', color: '#1e3a8a' }}>
+                    <div style={{ fontWeight: 800, marginBottom: '3px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                      <span>Evaluasi Data Uji Kronologis 20% ({prep.testTransactions} nota terbaru):</span>
+                      {prep.testTransactions > 0 && (
+                        <span style={{
+                          fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px',
+                          background: selectedRule.validatedOnTest ? '#dcfce7' : '#e2e8f0',
+                          color: selectedRule.validatedOnTest ? '#166534' : '#475569'
+                        }}>
+                          {selectedRule.validatedOnTest ? '✓ Terbukti di Data Uji' : 'Belum Muncul di Set Uji'}
+                        </span>
+                      )}
+                    </div>
+                    {prep.testTransactions === 0 ? (
+                      <div style={{ fontSize: '11.5px', color: '#1d4ed8' }}>
+                        Belum terbentuk partisi uji (0 nota) karena jumlah keranjang multi-item valid saat ini ({prep.validBaskets} nota) &lt; 5 nota. Tambahkan transaksi multi-item agar split 80:20 memiliki minimal 1 nota uji.
+                      </div>
+                    ) : selectedRule.testLift !== undefined ? (
+                      <div>
+                        Kecocokan: <b>{selectedRule.testMatchCount ?? 0} dari {prep.testTransactions} nota uji</b> • Support Uji: <b>{((selectedRule.testSupport || 0) * 100).toFixed(1)}%</b> • Confidence Uji: <b>{((selectedRule.testConfidence || 0) * 100).toFixed(1)}%</b> • Lift Uji: <b>{selectedRule.testLift.toFixed(2)}x</b>
+                      </div>
+                    ) : (
+                      <div>
+                        Kecocokan pada 20% data uji: <b>0 dari {prep.testTransactions} nota uji</b>.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Interpretation Box */}
+                <div style={{
+                  background: isPositive ? '#f0fdf4' : '#fef2f2',
+                  border: `1px solid ${isPositive ? '#bbf7d0' : '#fecaca'}`,
+                  padding: '12px', borderRadius: '10px'
+                }}>
+                  <div style={{
+                    fontSize: '11px', fontWeight: 800,
+                    color: isPositive ? '#15803d' : '#b91c1c',
+                    textTransform: 'uppercase', marginBottom: '4px'
+                  }}>
+                    Interpretasi &amp; Keputusan Sistem:
+                  </div>
+                  <p style={{ fontSize: '12px', color: isPositive ? '#166534' : '#991b1b', margin: 0, lineHeight: 1.5 }}>
+                    {selectedRule.interpretation}
+                  </p>
+                </div>
+
+                {/* Modal Footer Actions */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '4px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimCart(selectedRule.antecedent);
+                      setActiveSubTab('simulator');
+                      setSelectedRule(null);
+                    }}
+                    style={{
+                      background: '#fffbeb', color: '#b45309', border: '1px solid #fcd34d',
+                      padding: '8px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700,
+                      cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px'
+                    }}
+                  >
+                    <Lightbulb size={14} />
+                    <span>Simulasikan di Kasir</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRule(null)}
+                    style={{
+                      background: '#0f172a', color: '#ffffff', border: 'none',
+                      padding: '8px 16px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                    }}
+                  >
+                    Tutup Rincian
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
