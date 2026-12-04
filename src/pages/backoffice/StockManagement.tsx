@@ -53,13 +53,14 @@ const StockManagement: React.FC = () => {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
-  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
+  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT' | 'VISION'>('ALL');
   const [bundles, setBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
   const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
   const [visionProfiles, setVisionProfiles] = useState<VisionProductProfile[]>(() => loadLocalVisionProfiles());
   const [imageInputMode, setImageInputMode] = useState<'standard' | 'vision_record'>('standard');
   const [pendingVisionSignatures, setPendingVisionSignatures] = useState<number[][]>([]);
   const [isVisionRecorderOpen, setIsVisionRecorderOpen] = useState(false);
+  const [quickVisionProduct, setQuickVisionProduct] = useState<any | null>(null);
 
   useEffect(() => {
     fetchBundlesFromServer().then(setBundles);
@@ -1189,6 +1190,32 @@ const StockManagement: React.FC = () => {
     }).length;
   }, [products]);
 
+  const lowOnlyCount = Math.max(0, lowStockCount - outOfStockCount);
+
+  const findVisionProfile = (p: any): VisionProductProfile | undefined => {
+    if (!p) return undefined;
+    const pname = String(p.name || '').trim().toLowerCase();
+    return visionProfiles.find(
+      vp => String(vp.productId) === String(p.id) || vp.productName.trim().toLowerCase() === pname
+    );
+  };
+
+  const visionTrainedCount = useMemo(() => {
+    return products.filter(p => {
+      const vp = findVisionProfile(p);
+      return Boolean(vp && vp.signatures.length > 0);
+    }).length;
+  }, [products, visionProfiles]);
+
+  const bundledProductIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of bundles) {
+      if (!b.isActive) continue;
+      for (const it of b.items) set.add(String(it.productId));
+    }
+    return set;
+  }, [bundles]);
+
   const handleExportExcel = async () => {
     const { exportMasterExcel } = await import('../../utils/excelExportImport');
     exportMasterExcel({
@@ -1232,11 +1259,15 @@ const StockManagement: React.FC = () => {
       return false;
     }
 
-    // Quick Stock Filter (ALL / LOW / OUT)
+    // Quick Stock & Vision Filter (ALL / LOW / OUT / VISION)
     const stockVal = Number(p.stock) || 0;
     const minVal = p.minStock !== undefined && p.minStock !== null ? Number(p.minStock) : 5;
     if (stockFilter === 'OUT' && stockVal > 0) return false;
-    if (stockFilter === 'LOW' && stockVal > minVal) return false;
+    if (stockFilter === 'LOW' && (stockVal <= 0 || stockVal > minVal)) return false;
+    if (stockFilter === 'VISION') {
+      const vp = findVisionProfile(p);
+      if (!vp || vp.signatures.length === 0) return false;
+    }
 
     // Search query
     const q = searchQuery.toLowerCase().trim();
@@ -1563,7 +1594,7 @@ const StockManagement: React.FC = () => {
                   transition: 'all 0.15s'
                 }}
               >
-                Menipis {lowStockCount > 0 && `(${lowStockCount})`}
+                Menipis {lowOnlyCount > 0 && `(${lowOnlyCount})`}
               </button>
               <button
                 type="button"
@@ -1577,6 +1608,19 @@ const StockManagement: React.FC = () => {
                 }}
               >
                 Habis {outOfStockCount > 0 && `(${outOfStockCount})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockFilter('VISION')}
+                style={{
+                  padding: '3px 9px', fontSize: '11px', fontWeight: 700, borderRadius: '6px', border: 'none', cursor: 'pointer',
+                  background: stockFilter === 'VISION' ? '#ffffff' : 'transparent',
+                  color: stockFilter === 'VISION' ? '#7c3aed' : '#64748b',
+                  boxShadow: stockFilter === 'VISION' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  transition: 'all 0.15s'
+                }}
+              >
+                🤖 Visual AI {visionTrainedCount > 0 && `(${visionTrainedCount})`}
               </button>
             </div>
 
@@ -1788,6 +1832,12 @@ const StockManagement: React.FC = () => {
                       const wholesaleVal = Number(p.wholesalePrice) || 0;
                       const minWholesaleQtyVal = Number(p.minWholesaleQty) || 0;
                       const midPriceVal = hasMid ? Number(p.midPrice) || 0 : 0;
+                      const visionProf = findVisionProfile(p);
+                      const visionCount = visionProf?.signatures?.length || 0;
+                      const isInBundle = bundledProductIds.has(String(p.id));
+                      const thumbUrl = (p.image && (p.image.startsWith('data:image') || p.image.startsWith('http')))
+                        ? p.image
+                        : (visionProf?.thumbnail || '');
 
                       return (
                         <tr
@@ -1800,14 +1850,59 @@ const StockManagement: React.FC = () => {
                           onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
                           onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = idx % 2 === 1 ? '#fafbfc' : '#ffffff')}
                         >
-                          {/* 1. NAMA PRODUK & SPESIFIKASI (termasuk SKU & Barcode Kemasan) */}
+                          {/* 1. NAMA PRODUK & SPESIFIKASI (Thumbnail + Vision AI + Bundle + SKU/Barcode) */}
                           <td style={{ padding: '10px 14px', verticalAlign: 'middle' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                              {/* Nama Produk + Status Badge */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                              {/* Mini Thumbnail */}
+                              <div
+                                onClick={() => { if (!(p as any).isPending) setQuickVisionProduct(p); }}
+                                title={visionCount > 0 ? `Terlatih Visual AI (${visionCount} sampel) — klik untuk rekam ulang` : 'Klik untuk rekam Visual AI produk ini'}
+                                style={{
+                                  width: '38px', height: '38px', borderRadius: '9px', flexShrink: 0,
+                                  overflow: 'hidden', border: visionCount > 0 ? '1.5px solid #a855f7' : '1px solid #e2e8f0',
+                                  background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                  cursor: (p as any).isPending ? 'default' : 'pointer'
+                                }}
+                              >
+                                {thumbUrl ? (
+                                  <img src={thumbUrl} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                ) : (
+                                  <Package size={16} color="#94a3b8" />
+                                )}
+                              </div>
+
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: 1 }}>
+                              {/* Nama Produk + Status Badges */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.2px' }}>
                                   {p.name}
                                 </span>
+                                {visionCount > 0 && (
+                                  <span
+                                    onClick={() => setQuickVisionProduct(p)}
+                                    title={`Terlatih Visual AI (${visionCount} sampel sudut)`}
+                                    style={{
+                                      fontSize: '9.5px', fontWeight: 800, cursor: 'pointer',
+                                      backgroundColor: '#f3e8ff', color: '#7c3aed', border: '1px solid #d8b4fe',
+                                      padding: '1px 6px', borderRadius: '999px'
+                                    }}
+                                  >
+                                    🤖 AI ({visionCount})
+                                  </span>
+                                )}
+                                {isInBundle && (
+                                  <span
+                                    onClick={() => setIsBundleModalOpen(true)}
+                                    title="Produk ini termasuk dalam Paket Bundle aktif"
+                                    style={{
+                                      fontSize: '9.5px', fontWeight: 800, cursor: 'pointer',
+                                      backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fde68a',
+                                      padding: '1px 6px', borderRadius: '999px'
+                                    }}
+                                  >
+                                    🎁 Bundle
+                                  </span>
+                                )}
                                 {p.variants && p.variants.length > 0 && (
                                   <span
                                     style={{
@@ -2031,6 +2126,7 @@ const StockManagement: React.FC = () => {
                                   </div>
                                 )}
                               </div>
+                            </div>
                             </div>
                           </td>
 
@@ -2281,6 +2377,20 @@ const StockManagement: React.FC = () => {
                                     }}
                                   >
                                     <Printer size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title={visionCount > 0 ? `Rekam ulang Visual AI (${visionCount} sampel)` : 'Rekam Visual AI (Deteksi Kamera Kasir)'}
+                                    onClick={() => setQuickVisionProduct(p)}
+                                    style={{
+                                      width: '28px', height: '28px', borderRadius: '6px',
+                                      border: visionCount > 0 ? '1px solid #c084fc' : '1px solid #e9d5ff',
+                                      background: visionCount > 0 ? '#f3e8ff' : '#faf5ff',
+                                      color: '#7c3aed', display: 'inline-flex', alignItems: 'center',
+                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
+                                    }}
+                                  >
+                                    <Camera size={13} />
                                   </button>
                                   <button
                                     type="button"
@@ -4679,14 +4789,43 @@ const StockManagement: React.FC = () => {
       />
 
       <VisionCaptureModal
-        isOpen={isVisionRecorderOpen}
-        productName={name}
-        initialSignatures={pendingVisionSignatures}
-        initialThumbnail={image}
-        onClose={() => setIsVisionRecorderOpen(false)}
-        onSave={({ thumbnail, signatures }) => {
-          setPendingVisionSignatures(signatures);
-          if (thumbnail) setImage(thumbnail);
+        isOpen={isVisionRecorderOpen || Boolean(quickVisionProduct)}
+        productName={quickVisionProduct ? quickVisionProduct.name : name}
+        initialSignatures={
+          quickVisionProduct
+            ? (findVisionProfile(quickVisionProduct)?.signatures || [])
+            : pendingVisionSignatures
+        }
+        initialThumbnail={
+          quickVisionProduct
+            ? (quickVisionProduct.image || findVisionProfile(quickVisionProduct)?.thumbnail || '')
+            : image
+        }
+        onClose={() => {
+          setIsVisionRecorderOpen(false);
+          setQuickVisionProduct(null);
+        }}
+        onSave={async ({ thumbnail, signatures }) => {
+          if (quickVisionProduct) {
+            const target = quickVisionProduct;
+            const nextProfiles = await upsertVisionProfile({
+              productId: target.id,
+              productName: target.name,
+              signatures,
+              thumbnail: thumbnail || target.image || undefined,
+              updatedAt: new Date().toISOString(),
+            });
+            setVisionProfiles(nextProfiles);
+            if (thumbnail && (!target.image || !target.image.startsWith('data:image'))) {
+              updateProduct(target.id, { ...target, image: thumbnail } as any).catch(() => {});
+            }
+            setDraftToast(`Sampel Visual AI (${signatures.length} sudut) untuk "${target.name}" berhasil disimpan!`);
+            setTimeout(() => setDraftToast(null), 3500);
+            setQuickVisionProduct(null);
+          } else {
+            setPendingVisionSignatures(signatures);
+            if (thumbnail) setImage(thumbnail);
+          }
         }}
       />
     </div>
