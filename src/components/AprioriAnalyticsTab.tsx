@@ -384,7 +384,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
 
     return Array.from(anchorMap.values())
       .filter(c => c.companions.length > 0)
-      .slice(0, 6);
+      .slice(0, 8);
   }, [validPositiveRules]);
 
   // 2) Rancangan Paket Bundling Promo dengan harga riil produk + diskon bundling
@@ -1323,33 +1323,47 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                     {/* Right: Zona Penataan Rak Berdampingan (Co-Placement Clusters) */}
                     <div style={{
                       background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px',
-                      padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px'
+                      padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px',
+                      justifyContent: 'space-between'
                     }}>
-                      <div>
-                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
-                          Rekomendasi Penataan Etalase &amp; Rak Berdampingan
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', flexShrink: 0 }}>
+                        <div>
+                          <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                            Rekomendasi Penataan Etalase &amp; Rak Berdampingan
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            Produk jangkar dan pasangan belanja terkuat (Lift &gt; 1) untuk tata letak toko fisik
+                          </div>
                         </div>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>
-                          Produk jangkar dan pasangan belanja terkuat (Lift &gt; 1) untuk tata letak toko fisik
-                        </div>
+                        {shelfClusters.length > 0 && (
+                          <span style={{
+                            fontSize: '10.5px', fontWeight: 800, background: '#f1f5f9', color: '#334155',
+                            padding: '3px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0
+                          }}>
+                            {shelfClusters.length} Zona Rak
+                          </span>
+                        )}
                       </div>
 
                       {shelfClusters.length === 0 ? (
-                        <div style={{ fontSize: '12px', color: '#64748b', padding: '24px 0', textAlign: 'center' }}>
+                        <div style={{ fontSize: '12px', color: '#64748b', padding: '32px 0', textAlign: 'center', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                           Belum ada klaster rak Lift &gt; 1 pada parameter saat ini.
                         </div>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '285px', overflowY: 'auto' }}>
+                        <div style={{
+                          display: 'flex', flexDirection: 'column', gap: '8px',
+                          flex: '1 1 auto', minHeight: 0, maxHeight: '345px', overflowY: 'auto', paddingRight: '3px'
+                        }}>
                           {shelfClusters.map((cluster, idx) => (
                             <div key={cluster.anchorId} style={{
                               background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
-                              padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px'
+                              padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px', flexShrink: 0
                             }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                                 <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a' }}>
                                   Zona Rak #{idx + 1}: <span style={{ color: '#dc2626' }}>{cluster.anchorName}</span>
                                 </span>
-                                <span style={{ fontSize: '10px', fontWeight: 700, background: '#fee2e2', color: '#b91c1c', padding: '2px 7px', borderRadius: '999px' }}>
+                                <span style={{ fontSize: '10px', fontWeight: 700, background: '#fee2e2', color: '#b91c1c', padding: '2px 7px', borderRadius: '999px', flexShrink: 0 }}>
                                   Jangkar Utama
                                 </span>
                               </div>
@@ -1366,6 +1380,21 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                               </div>
                             </div>
                           ))}
+                        </div>
+                      )}
+
+                      {shelfClusters.length > 0 && (
+                        <div style={{
+                          background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '9px',
+                          padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                          flexWrap: 'wrap', gap: '6px', fontSize: '11px', color: '#475569', flexShrink: 0
+                        }}>
+                          <span>
+                            💡 <b>Saran Tata Letak:</b> Letakkan pasangan di rak bersebelahan atau area kasir.
+                          </span>
+                          <span style={{ fontWeight: 700, color: '#047857' }}>
+                            Scroll daftar untuk semua zona
+                          </span>
                         </div>
                       )}
                     </div>
