@@ -83,6 +83,9 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
   const [visionProfiles, setVisionProfiles] = useState<VisionProductProfile[]>(() => loadLocalVisionProfiles());
   const [hasCloudVision, setHasCloudVision] = useState<boolean>(false);
   const [visionMatches, setVisionMatches] = useState<VisionMatchCandidate[]>([]);
+  const [pendingVisionConfirm, setPendingVisionConfirm] = useState<VisionMatchCandidate | null>(null);
+  const pendingConfirmRef = useRef<VisionMatchCandidate | null>(null);
+  useEffect(() => { pendingConfirmRef.current = pendingVisionConfirm; }, [pendingVisionConfirm]);
   const [autoAddEnabled, setAutoAddEnabled] = useState<boolean>(false);
   const autoAddRef = useRef(autoAddEnabled);
   useEffect(() => { autoAddRef.current = autoAddEnabled; }, [autoAddEnabled]);
@@ -247,6 +250,8 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
           visionIntervalRef.current = setInterval(() => {
             const vid = visionVideoRef.current;
             if (!vid || !vid.videoWidth) return;
+            // Saat popup konfirmasi sedang tampil, jeda deteksi baru tapi kamera tetap hidup
+            if (pendingConfirmRef.current) return;
             const profiles = visionProfilesRef.current;
             if (profiles.length === 0) return;
 
@@ -255,21 +260,30 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
             const ranked = matchFrameAgainstProfiles(vec, profiles, productsRef.current).slice(0, 3);
             setVisionMatches(ranked);
 
-            // Auto-add jika top match stabil >= 84% pada 2 frame berturut-turut
-            if (autoAddRef.current && ranked.length > 0 && ranked[0].score >= 0.84) {
+            const now = Date.now();
+            if (ranked.length > 0 && ranked[0].score >= 0.78) {
               const top = ranked[0];
-              const now = Date.now();
               if (stableStreakRef.current.productId === top.productId) {
                 stableStreakRef.current.count += 1;
               } else {
                 stableStreakRef.current.productId = top.productId;
                 stableStreakRef.current.count = 1;
               }
-              if (stableStreakRef.current.count >= 2 && now - stableStreakRef.current.lastAddedAt > 2200) {
-                stableStreakRef.current.lastAddedAt = now;
-                stableStreakRef.current.count = 0;
-                handlePickVisionProduct(top.productId);
+
+              if (stableStreakRef.current.count >= 2 && now - stableStreakRef.current.lastAddedAt > 1800) {
+                if (autoAddRef.current && top.score >= 0.84) {
+                  stableStreakRef.current.lastAddedAt = now;
+                  stableStreakRef.current.count = 0;
+                  handlePickVisionProduct(top.productId);
+                } else if (!autoAddRef.current) {
+                  // Munculkan popup konfirmasi Tambahkan | Scan Ulang (kamera tetap aktif di belakang)
+                  stableStreakRef.current.count = 0;
+                  playBeep(760);
+                  setPendingVisionConfirm(top);
+                }
               }
+            } else {
+              stableStreakRef.current.count = 0;
             }
           }, 280);
         }
@@ -308,6 +322,31 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
       showToastFeedback('error', 'Stok habis atau produk tidak aktif');
     }
   };
+
+  const handleConfirmAddFromPopup = () => {
+    if (!pendingVisionConfirm) return;
+    handlePickVisionProduct(pendingVisionConfirm.productId);
+    stableStreakRef.current = { productId: '', count: 0, lastAddedAt: Date.now() };
+    setPendingVisionConfirm(null);
+  };
+
+  const handleRescanFromPopup = () => {
+    stableStreakRef.current = { productId: '', count: 0, lastAddedAt: Date.now() - 400 };
+    setPendingVisionConfirm(null);
+  };
+
+  // Pintasan keyboard Enter (Tambahkan) saat popup konfirmasi aktif
+  useEffect(() => {
+    if (!pendingVisionConfirm) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConfirmAddFromPopup();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingVisionConfirm]);
 
   const handleCloudVisionDetect = async () => {
     const vid = visionVideoRef.current;
@@ -557,6 +596,91 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                     {error}
                   </div>
                 )}
+
+                {/* POPUP KONFIRMASI DETEKSI: TAMBAHKAN | SCAN ULANG (KAMERA TETAP AKTIF!) */}
+                {pendingVisionConfirm && (() => {
+                  const matchedProd = products.find(p => p.id === pendingVisionConfirm.productId);
+                  const confPct = Math.round(pendingVisionConfirm.score * 100);
+                  return (
+                    <div style={{
+                      position: 'absolute', inset: 0,
+                      background: 'rgba(15, 23, 42, 0.78)',
+                      backdropFilter: 'blur(3px)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      padding: '16px', zIndex: 15, animation: 'fadeInOverlay 0.16s ease'
+                    }}>
+                      <div style={{
+                        width: '100%', maxWidth: '330px',
+                        background: '#ffffff', color: '#0f172a',
+                        borderRadius: '16px', padding: '14px 16px',
+                        boxShadow: '0 20px 44px rgba(0,0,0,0.45)',
+                        display: 'flex', flexDirection: 'column', gap: '10px',
+                        border: '2px solid #22c55e'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                          <span style={{
+                            fontSize: '10.5px', fontWeight: 800, background: '#dcfce7', color: '#166534',
+                            padding: '2px 8px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                          }}>
+                            <CheckCircle size={12} /> Barang Terdeteksi • {confPct}%
+                          </span>
+                          <span style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>Enter = Tambah</span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          {pendingVisionConfirm.thumbnail && (
+                            <img
+                              src={pendingVisionConfirm.thumbnail}
+                              alt={pendingVisionConfirm.productName}
+                              style={{ width: '54px', height: '54px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #e2e8f0', flexShrink: 0 }}
+                            />
+                          )}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', lineHeight: 1.3 }}>
+                              {pendingVisionConfirm.productName}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: '#475569', fontWeight: 700, marginTop: '3px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                              {matchedProd?.price !== undefined && (
+                                <span style={{ color: '#7c3aed' }}>Rp {Math.round(matchedProd.price).toLocaleString('id-ID')}</span>
+                              )}
+                              {matchedProd?.availableStock !== undefined && (
+                                <span style={{ color: matchedProd.availableStock > 0 ? '#15803d' : '#dc2626' }}>
+                                  Stok: {matchedProd.availableStock}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '2px' }}>
+                          <button
+                            type="button"
+                            onClick={handleRescanFromPopup}
+                            style={{
+                              background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1',
+                              padding: '9px 10px', borderRadius: '10px', fontSize: '12px', fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ↻ Scan Ulang
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleConfirmAddFromPopup}
+                            style={{
+                              background: '#16a34a', color: '#ffffff', border: 'none',
+                              padding: '9px 10px', borderRadius: '10px', fontSize: '12px', fontWeight: 800,
+                              cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
+                              boxShadow: '0 4px 12px rgba(22,163,74,0.35)'
+                            }}
+                          >
+                            <Plus size={14} /> Tambahkan
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Vision Controls Strip */}
