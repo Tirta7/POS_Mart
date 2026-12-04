@@ -241,7 +241,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
   const prep = aprioriResult.preprocessing;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '2px' }}>
       {/* Notification Toast when rules published to POS Cashier */}
       {publishNotice && (
         <div style={{
@@ -423,7 +423,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       <div className="desktop-table-view" style={{
         background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0',
         boxShadow: '0 2px 8px rgba(0,0,0,0.03)', overflow: 'hidden',
-        display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0
+        display: 'flex', flexDirection: 'column', flex: 1, minHeight: '460px'
       }}>
         {/* ROW 1: HEADER & ACTION CONTROLS */}
         <div style={{
@@ -995,7 +995,8 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
             SUB-TAB 2: TAHAPAN ALGORITMA APRIORI (CLEANING + L1, L2, L3)
             ===================================================================== */}
         {activeSubTab === 'steps' && (
-          <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {/* Ringkasan Pra-Pemrosesan & Split Kronologis */}
             <div style={{
               background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px',
@@ -1083,6 +1084,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                 </div>
               ))}
             </div>
+            </div>
           </div>
         )}
 
@@ -1090,7 +1092,8 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
             SUB-TAB 3: BENCHMARK APRIORI VS FP-GROWTH (TABEL III.2 – III.4!)
             ===================================================================== */}
         {activeSubTab === 'benchmark' && liveBenchmark && (
-          <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
               <div>
                 <h3 style={{ fontSize: '15.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 3px 0', display: 'flex', alignItems: 'center', gap: '7px' }}>
@@ -1263,6 +1266,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                 </table>
               </div>
             </div>
+            </div>
           </div>
         )}
 
@@ -1270,7 +1274,8 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
             SUB-TAB 4: SIMULATOR REKOMENDASI KASIR REALTIME (STOCK-AWARE)
             ===================================================================== */}
         {activeSubTab === 'simulator' && (
-          <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <div>
                 <h3 style={{ fontSize: '15.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 3px 0', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1425,6 +1430,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                   </div>
                 )}
               </div>
+            </div>
             </div>
           </div>
         )}
