@@ -478,7 +478,7 @@ function App() {
   );
 
   const CATEGORIES = [
-    { id: 'all', name: cart.length > 0 ? 'PESANAN' : 'SEMUA (ALL)', icon: <LayoutGrid size={16} /> },
+    { id: 'all', name: 'SEMUA (ALL)', icon: <LayoutGrid size={16} /> },
     ...(activeBundles.length > 0
       ? [{ id: '__bundles__', name: `PAKET BUNDLE (${activeBundles.length})`, icon: <Sparkles size={16} /> }]
       : []),
@@ -2458,11 +2458,6 @@ function App() {
                                   (p.variants || []).some((v: any) => String(v.name || '').toLowerCase().includes(q)) ||
                                   p.id.toLowerCase().includes(q);
                 return catMatch && textMatch;
-              }
-              
-              // Jika TIDAK mencari dan di tab ALL, tampilkan HANYA yang ada di keranjang (jika keranjang ada isinya)
-              if (activeCat === 'all' && cart.length > 0) {
-                return cart.some((cartItem: any) => cartItem.id === p.id);
               }
 
               return catMatch;
