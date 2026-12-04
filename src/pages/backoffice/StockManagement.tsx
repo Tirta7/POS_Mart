@@ -3,6 +3,7 @@ import { useInventoryStore } from '../../store/useInventoryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useDraftStore } from '../../store/useDraftStore';
 import { BundleManagerModal } from '../../components/BundleManagerModal';
+import { VisionCaptureModal } from '../../components/VisionCaptureModal';
 import {
   loadLocalBundles,
   fetchBundlesFromServer,
@@ -10,6 +11,14 @@ import {
   BUNDLES_UPDATED_EVENT,
   type ProductBundle,
 } from '../../utils/bundles';
+import {
+  loadLocalVisionProfiles,
+  fetchVisionProfilesFromServer,
+  saveLocalVisionProfiles,
+  upsertVisionProfile,
+  VISION_PROFILES_EVENT,
+  type VisionProductProfile,
+} from '../../utils/visionAi';
 import { getSocket } from '../../utils/socket';
 
 import { 
@@ -47,14 +56,24 @@ const StockManagement: React.FC = () => {
   const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
   const [bundles, setBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
   const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
+  const [visionProfiles, setVisionProfiles] = useState<VisionProductProfile[]>(() => loadLocalVisionProfiles());
+  const [imageInputMode, setImageInputMode] = useState<'standard' | 'vision_record'>('standard');
+  const [pendingVisionSignatures, setPendingVisionSignatures] = useState<number[][]>([]);
+  const [isVisionRecorderOpen, setIsVisionRecorderOpen] = useState(false);
 
   useEffect(() => {
     fetchBundlesFromServer().then(setBundles);
+    fetchVisionProfilesFromServer().then(res => setVisionProfiles(res.profiles));
     const onBundlesEvent = (e: Event) => {
       const custom = e as CustomEvent<ProductBundle[]>;
       if (Array.isArray(custom.detail)) setBundles(custom.detail);
     };
+    const onVisionEvent = (e: Event) => {
+      const custom = e as CustomEvent<VisionProductProfile[]>;
+      if (Array.isArray(custom.detail)) setVisionProfiles(custom.detail);
+    };
     window.addEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
+    window.addEventListener(VISION_PROFILES_EVENT, onVisionEvent);
     const socket = getSocket();
     const onBundlesSocket = (next: ProductBundle[]) => {
       if (Array.isArray(next)) {
@@ -62,10 +81,19 @@ const StockManagement: React.FC = () => {
         setBundles(next);
       }
     };
+    const onVisionSocket = (next: VisionProductProfile[]) => {
+      if (Array.isArray(next)) {
+        saveLocalVisionProfiles(next);
+        setVisionProfiles(next);
+      }
+    };
     socket.on('product_bundles_updated', onBundlesSocket);
+    socket.on('vision_profiles_updated', onVisionSocket);
     return () => {
       window.removeEventListener(BUNDLES_UPDATED_EVENT, onBundlesEvent);
+      window.removeEventListener(VISION_PROFILES_EVENT, onVisionEvent);
       socket.off('product_bundles_updated', onBundlesSocket);
+      socket.off('vision_profiles_updated', onVisionSocket);
     };
   }, []);
 
@@ -258,6 +286,8 @@ const StockManagement: React.FC = () => {
     setMinWholesaleQty('');
     setMinStock('');
     setImage('');
+    setImageInputMode('standard');
+    setPendingVisionSignatures([]);
     setVariants([]);
     setIsVariantEnabled(false);
     setBoxBarcode('');
@@ -493,6 +523,19 @@ const StockManagement: React.FC = () => {
           products: state.products.map(p => p.id === original.id ? { ...p, ...newProductPayload } : p)
         }));
 
+        // Simpan sampel Visual AI jika admin merekam gambar record kamera
+        const visionSigsToSave = [...pendingVisionSignatures];
+        const visionThumbToSave = image || original.image || undefined;
+        if (visionSigsToSave.length > 0) {
+          upsertVisionProfile({
+            productId: original.id,
+            productName: cleanName,
+            signatures: visionSigsToSave,
+            thumbnail: visionThumbToSave,
+            updatedAt: new Date().toISOString(),
+          }).then(setVisionProfiles);
+        }
+
         // 2. Tutup drawer dan tampilkan toast sukses seketika (Pengguna tidak perlu menunggu respons server)
         setDraftToast(`Perubahan data & harga "${cleanName}" berhasil disimpan!`);
         setTimeout(() => setDraftToast(null), 3500);
@@ -610,6 +653,17 @@ const StockManagement: React.FC = () => {
       
       // Update global draft
       saveDrafts([{ grNumber: 'GLOBAL-DRAFT', savedAt: new Date().toISOString(), draftId: 'DRAFT-GLOBAL', items: nextItems }]);
+
+      // Simpan sampel Visual AI untuk produk baru jika direkam dengan kamera record
+      if (pendingVisionSignatures.length > 0) {
+        upsertVisionProfile({
+          productId: finalId,
+          productName: cleanName,
+          signatures: [...pendingVisionSignatures],
+          thumbnail: image || undefined,
+          updatedAt: new Date().toISOString(),
+        }).then(setVisionProfiles);
+      }
       
       setDraftToast(`"${cleanName}" (${totalQty} ${unit}${boxQty ? ` / ${boxQty} Dus` : ''}) ditambahkan ke Draf. Belum tampil di Kasir POS sebelum diposting.`);
       setTimeout(() => setDraftToast(null), 4500);
@@ -918,6 +972,16 @@ const StockManagement: React.FC = () => {
     setMinWholesaleQty(p.minWholesaleQty ? p.minWholesaleQty : '');
     setMinStock(p.minStock || 0);
     setImage(p.image || '');
+    const existingVision = visionProfiles.find(
+      vp => String(vp.productId) === String(p.id) || vp.productName.trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
+    );
+    if (existingVision && existingVision.signatures.length > 0) {
+      setPendingVisionSignatures(existingVision.signatures);
+      setImageInputMode('vision_record');
+    } else {
+      setPendingVisionSignatures([]);
+      setImageInputMode('standard');
+    }
     if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
       setIsVariantEnabled(true);
       setVariants(p.variants.map((v: any) => ({
@@ -3912,68 +3976,142 @@ const StockManagement: React.FC = () => {
                 )}
               </div>
 
-              {/* SECTION: GAMBAR PRODUK */}
-              <div className="ios-section-header" style={{ marginTop: '20px' }}>
-                <span>GAMBAR PRODUK (OPSIONAL)</span>
+              {/* SECTION: GAMBAR PRODUK & VISION AI */}
+              <div className="ios-section-header" style={{ marginTop: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>GAMBAR PRODUK &amp; VISION AI (OPSIONAL)</span>
               </div>
               <div className="ios-group">
                 <div className="ios-row-vert">
-                  <div className="ios-label-row"><label>Tautan (URL) Gambar / Foto Kamera</label></div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <input type="text" inputMode="url" autoCapitalize="off" autoCorrect="off" value={image} onChange={(e) => setImage(e.target.value)} className="ios-input-gray" placeholder="https://..." style={{ flex: 1 }} />
-                    <input 
-                      type="file" 
-                      accept="image/*" 
-                      capture="environment" 
-                      id="camera-input" 
-                      style={{ display: 'none' }}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = (event) => {
-                          const img = new Image();
-                          img.onload = () => {
-                            const canvas = document.createElement('canvas');
-                            let width = img.width;
-                            let height = img.height;
-                            const MAX_SIZE = 360;
-                            if (width > height) {
-                              if (width > MAX_SIZE) {
-                                height = Math.round(height * (MAX_SIZE / width));
-                                width = MAX_SIZE;
-                              }
-                            } else {
-                              if (height > MAX_SIZE) {
-                                width = Math.round(width * (MAX_SIZE / height));
-                                height = MAX_SIZE;
-                              }
-                            }
-                            canvas.width = width;
-                            canvas.height = height;
-                            const ctx = canvas.getContext('2d');
-                            ctx?.drawImage(img, 0, 0, width, height);
-                            // Kualitas 0.6 menghasilkan file ~25KB yang ringan & cepat dikirim ke server
-                            const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
-                            setImage(dataUrl);
-                          };
-                          img.src = event.target?.result as string;
-                        };
-                        reader.readAsDataURL(file);
+                  {/* Pilihan Mode: Foto Biasa vs Rekam Visual AI */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setImageInputMode('standard')}
+                      style={{
+                        padding: '8px 10px', borderRadius: '9px', cursor: 'pointer', fontSize: '12px', fontWeight: 700,
+                        border: '1.5px solid', borderColor: imageInputMode === 'standard' ? '#2563eb' : '#e2e8f0',
+                        background: imageInputMode === 'standard' ? '#eff6ff' : '#f8fafc',
+                        color: imageInputMode === 'standard' ? '#1d4ed8' : '#475569',
+                        textAlign: 'center'
                       }}
-                    />
-                    <button 
-                      type="button" 
-                      onClick={() => document.getElementById('camera-input')?.click()}
-                      className="bo-btn"
-                      style={{ backgroundColor: '#2563eb', color: 'white', padding: '0 16px', borderRadius: '8px', fontSize: '13px', fontWeight: 'bold' }}
                     >
-                      📷 Kamera
+                      📷 Foto Biasa (Upload / URL)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImageInputMode('vision_record')}
+                      style={{
+                        padding: '8px 10px', borderRadius: '9px', cursor: 'pointer', fontSize: '12px', fontWeight: 700,
+                        border: '1.5px solid', borderColor: imageInputMode === 'vision_record' ? '#7c3aed' : '#e2e8f0',
+                        background: imageInputMode === 'vision_record' ? '#faf5ff' : '#f8fafc',
+                        color: imageInputMode === 'vision_record' ? '#6d28d9' : '#475569',
+                        textAlign: 'center'
+                      }}
+                    >
+                      🤖 Rekam Visual AI {pendingVisionSignatures.length > 0 ? `(${pendingVisionSignatures.length})` : ''}
                     </button>
                   </div>
-                  {image && image.startsWith('data:image') && (
-                    <div style={{ marginTop: '10px' }}>
-                      <img src={image} alt="Preview" style={{ width: '100px', height: '100px', objectFit: 'cover', borderRadius: '8px' }} />
+
+                  {imageInputMode === 'standard' ? (
+                    <>
+                      <div className="ios-label-row"><label>Tautan (URL) Gambar / Foto Kamera</label></div>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <input type="text" inputMode="url" autoCapitalize="off" autoCorrect="off" value={image} onChange={(e) => setImage(e.target.value)} className="ios-input-gray" placeholder="https://..." style={{ flex: 1 }} />
+                        <input 
+                          type="file" 
+                          accept="image/*" 
+                          capture="environment" 
+                          id="camera-input" 
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = (event) => {
+                              const img = new Image();
+                              img.onload = () => {
+                                const canvas = document.createElement('canvas');
+                                let width = img.width;
+                                let height = img.height;
+                                const MAX_SIZE = 360;
+                                if (width > height) {
+                                  if (width > MAX_SIZE) {
+                                    height = Math.round(height * (MAX_SIZE / width));
+                                    width = MAX_SIZE;
+                                  }
+                                } else {
+                                  if (height > MAX_SIZE) {
+                                    width = Math.round(width * (MAX_SIZE / height));
+                                    height = MAX_SIZE;
+                                  }
+                                }
+                                canvas.width = width;
+                                canvas.height = height;
+                                const ctx = canvas.getContext('2d');
+                                ctx?.drawImage(img, 0, 0, width, height);
+                                // Kualitas 0.6 menghasilkan file ~25KB yang ringan & cepat dikirim ke server
+                                const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+                                setImage(dataUrl);
+                              };
+                              img.src = event.target?.result as string;
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                        <button 
+                          type="button" 
+                          onClick={() => document.getElementById('camera-input')?.click()}
+                          className="bo-btn"
+                          style={{ backgroundColor: '#2563eb', color: 'white', padding: '0 16px', borderRadius: '8px', fontSize: '13px', fontWeight: 'bold' }}
+                        >
+                          📷 Kamera
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{
+                      background: '#faf5ff', border: '1px solid #ddd6fe', borderRadius: '10px',
+                      padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px'
+                    }}>
+                      <div style={{ fontSize: '12px', color: '#5b21b6', lineHeight: 1.45 }}>
+                        <b>Deteksi Visual AI (Tanpa Barcode):</b> Rekam 3–5 sudut produk di depan kamera agar kasir cukup menunjukkan barang ke kamera untuk pencarian otomatis.
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setIsVisionRecorderOpen(true)}
+                          style={{
+                            background: 'linear-gradient(135deg, #7c3aed, #6d28d9)', color: '#ffffff',
+                            border: 'none', padding: '9px 14px', borderRadius: '9px', fontSize: '12.5px',
+                            fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px'
+                          }}
+                        >
+                          <Camera size={15} />
+                          <span>{pendingVisionSignatures.length > 0 ? 'Rekam Ulang / Tambah Sudut' : 'Buka Kamera & Rekam Visual AI'}</span>
+                        </button>
+                        {pendingVisionSignatures.length > 0 && (
+                          <span style={{
+                            fontSize: '11.5px', fontWeight: 800, background: '#dcfce7', color: '#166534',
+                            padding: '4px 10px', borderRadius: '999px'
+                          }}>
+                            ✓ {pendingVisionSignatures.length} Sampel AI Siap
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {image && (image.startsWith('data:image') || image.startsWith('http')) && (
+                    <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <img src={image} alt="Preview" style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                      <div style={{ fontSize: '11px', color: '#64748b' }}>
+                        <div><b>Thumbnail Produk Aktif</b></div>
+                        {pendingVisionSignatures.length > 0 && (
+                          <div style={{ color: '#6d28d9', fontWeight: 700, marginTop: '2px' }}>
+                            Terhubung ke {pendingVisionSignatures.length} sampel deteksi visual AI
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -4538,6 +4676,18 @@ const StockManagement: React.FC = () => {
         products={products}
         bundles={bundles}
         onBundlesChanged={setBundles}
+      />
+
+      <VisionCaptureModal
+        isOpen={isVisionRecorderOpen}
+        productName={name}
+        initialSignatures={pendingVisionSignatures}
+        initialThumbnail={image}
+        onClose={() => setIsVisionRecorderOpen(false)}
+        onSave={({ thumbnail, signatures }) => {
+          setPendingVisionSignatures(signatures);
+          if (thumbnail) setImage(thumbnail);
+        }}
       />
     </div>
 

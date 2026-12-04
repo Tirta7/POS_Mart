@@ -2970,6 +2970,95 @@ app.post('/api/analytics/bundles', async (req, res) => {
   }
 });
 
+// ==========================================
+// ENDPOINT VISION AI (DETEKSI VISUAL PRODUK / RECORD SAMPEL KAMERA)
+// ==========================================
+app.get('/api/analytics/vision/profiles', async (req, res) => {
+  try {
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'vision_ai_profiles' } }
+    });
+    const profiles = draft ? JSON.parse(draft.value) : [];
+    res.json({
+      profiles: Array.isArray(profiles) ? profiles : [],
+      hasCloudVision: Boolean(process.env.GEMINI_API_KEY)
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/analytics/vision/profiles', async (req, res) => {
+  try {
+    const profiles = Array.isArray(req.body?.profiles) ? req.body.profiles : [];
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'vision_ai_profiles' } },
+      update: { value: JSON.stringify(profiles) },
+      create: { tenant_id: req.tenantId, key: 'vision_ai_profiles', value: JSON.stringify(profiles) }
+    });
+    const io = getIo();
+    if (io) {
+      io.to(req.tenantId).emit('vision_profiles_updated', profiles);
+    }
+    res.json({ success: true, profiles });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/analytics/vision/detect', async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.json({
+        configured: false,
+        message: 'GEMINI_API_KEY belum diset di server. Gunakan deteksi lokal dari sampel Record Visual AI.'
+      });
+    }
+    const { imageBase64, catalog = [] } = req.body || {};
+    if (!imageBase64 || !Array.isArray(catalog) || catalog.length === 0) {
+      return res.status(400).json({ error: 'imageBase64 dan catalog wajib diisi' });
+    }
+    const cleanBase64 = String(imageBase64).replace(/^data:image\/\w+;base64,/, '');
+    const catalogLines = catalog.slice(0, 120).map(c => `- ID: ${c.id} | Nama: ${c.name} | Kategori: ${c.category || '-'}`).join('\n');
+    const prompt = `Anda adalah sistem deteksi produk POS ritel. Identifikasi produk utama yang ditunjukkan pada gambar dan cocokkan dengan SATU produk paling sesuai dari katalog berikut:\n${catalogLines}\n\nBalas HANYA dalam JSON valid tanpa markdown:\n{"matchedProductId":"<ID atau null>","productName":"<Nama atau null>","confidence":0.0,"reason":"<alasan singkat bahasa Indonesia>"}`;
+
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: 'image/jpeg', data: cleanBase64 } }
+            ]
+          }],
+          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+        })
+      }
+    );
+
+    if (!geminiRes.ok) {
+      const errTxt = await geminiRes.text();
+      return res.status(502).json({ configured: true, error: `Vision API error: ${errTxt.slice(0, 200)}` });
+    }
+
+    const geminiData = await geminiRes.json();
+    const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    let parsed = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = { matchedProductId: null, productName: null, confidence: 0, reason: 'Gagal membaca respons Vision AI' };
+    }
+    res.json({ configured: true, ...parsed });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Wrapper untuk middleware Vite
 export const saasApiMiddleware = (req, res, next) => {
   if (req.url && (req.url.startsWith('/api/saas') || req.url.startsWith('/api/analytics'))) {

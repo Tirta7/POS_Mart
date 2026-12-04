@@ -4728,9 +4728,28 @@ function App() {
 
 
 
-      {/* CAMERA SCANNER MODAL */}
+      {/* CAMERA SCANNER MODAL (Barcode + Deteksi Visual AI) */}
       {cameraScannerOpen && (
         <BarcodeScannerCamera 
+          enableVisionMode={true}
+          products={PRODUCTS}
+          onVisionSelect={(productId) => {
+            const matched = PRODUCTS.find(p => String(p.id) === String(productId));
+            if (!matched) return null;
+            if (matched.variants && matched.variants.length > 0) {
+              setPendingVariantQty(1);
+              setVariantProduct(matched);
+              sound.playScanSuccess();
+              return `${matched.name} (Pilih varian)`;
+            }
+            if (matched.availableStock <= 0) {
+              sound.playScanError();
+              return null;
+            }
+            proceedAdd(matched, 1);
+            sound.playScanSuccess();
+            return matched.name;
+          }}
           onScan={(decodedText) => {
             const raw = decodedText.trim();
             if (!raw) return null;
