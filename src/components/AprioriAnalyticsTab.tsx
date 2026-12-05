@@ -2042,10 +2042,12 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
       {selectedRule && (() => {
         const N = Math.max(1, aprioriResult.analyzedTransactions);
         const xyCount = Math.round(selectedRule.support * N);
-        const xCount = Math.round(selectedRule.antecedentSupport * N);
-        const yCount = Math.round(selectedRule.consequentSupport * N);
+        const xCount = Math.max(1, Math.round(selectedRule.antecedentSupport * N));
+        const yCount = Math.max(1, Math.round(selectedRule.consequentSupport * N));
         const isStrong = selectedRule.lift >= 1.5;
         const isPositive = selectedRule.lift > 1.0;
+        const xLabel = selectedRule.antecedent.map((id, i) => selectedRule.antecedentNames[i] || id).join(' + ');
+        const yLabel = selectedRule.consequent.map((id, i) => selectedRule.consequentNames[i] || id).join(' + ');
 
         return (
           <div
@@ -2059,7 +2061,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
             <div
               onClick={(e) => e.stopPropagation()}
               style={{
-                background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '620px',
+                background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '700px',
                 maxHeight: '90vh', display: 'flex', flexDirection: 'column',
                 overflow: 'hidden', boxShadow: '0 24px 48px rgba(0,0,0,0.24)', border: '1px solid #e2e8f0'
               }}
@@ -2135,50 +2137,81 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                   </div>
                 </div>
 
-                {/* 3 Main Equations with Symbolic Formula + Concrete Counts */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '11px', borderRadius: '10px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '10px', color: '#475569', fontWeight: 800 }}>SUPPORT (PERS. II.1)</div>
-                    <div style={{ fontSize: '18px', fontWeight: 900, color: '#0f172a', marginTop: '3px' }}>
+                {/* Asal Data Latih (N) agar Pembaca Paham Kenapa Pembaginya N Nota */}
+                <div style={{
+                  background: '#f1f5f9', padding: '9px 12px', borderRadius: '9px',
+                  border: '1px solid #cbd5e1', fontSize: '11px', color: '#334155', lineHeight: 1.5
+                }}>
+                  <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '2px' }}>
+                    Asal Data Latih (N = {N} nota multi-item):
+                  </div>
+                  <div>
+                    Total <b>{prep.rawTransactions} nota</b> di database
+                    {' → '}buang <b>{prep.voidExcluded} batal/void</b>
+                    {' → '}buang <b>{prep.singleItemExcluded} nota 1-item</b> (tidak punya pasangan)
+                    {' → '}sisa <b>{prep.validBaskets} nota valid</b>
+                    {splitMode === 'chronological_80_20'
+                      ? <> {' → '}dibagi <b>{N} nota latih (80%)</b> &amp; <b>{prep.testTransactions} nota uji (20%)</b>.</>
+                      : <> {' → '}seluruh <b>{N} nota</b> dipakai sebagai data latih (100%).</>}
+                  </div>
+                </div>
+
+                {/* 3 Main Equations with Symbolic Formula + Concrete Counts + Plain Explanation */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '10px' }}>
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '12px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ fontSize: '10px', color: '#475569', fontWeight: 800, textAlign: 'center' }}>SUPPORT (PERS. II.1)</div>
+                    <div style={{ fontSize: '20px', fontWeight: 900, color: '#0f172a', textAlign: 'center' }}>
                       {(selectedRule.support * 100).toFixed(2)}%
                     </div>
-                    <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, marginTop: '3px' }}>
+                    <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, textAlign: 'center' }}>
                       P(X ∪ Y) = Count(X ∪ Y) ÷ N
                     </div>
-                    <div style={{ fontSize: '10px', color: '#334155', marginTop: '2px' }}>
+                    <div style={{ fontSize: '10.5px', color: '#0f172a', fontWeight: 700, textAlign: 'center', background: '#e2e8f0', borderRadius: '6px', padding: '2px 6px' }}>
                       {xyCount} ÷ {N} nota latih
+                    </div>
+                    <div style={{ fontSize: '10.5px', color: '#475569', lineHeight: 1.4, marginTop: '3px' }}>
+                      Dari <b>{N} nota latih</b>, ada <b>{xyCount} nota</b> yang membeli <b>{xLabel}</b> dan <b>{yLabel}</b> bersamaan.
                     </div>
                   </div>
 
-                  <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '11px', borderRadius: '10px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '10px', color: '#b45309', fontWeight: 800 }}>CONFIDENCE (PERS. II.2)</div>
-                    <div style={{ fontSize: '18px', fontWeight: 900, color: '#b45309', marginTop: '3px' }}>
+                  <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '12px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ fontSize: '10px', color: '#b45309', fontWeight: 800, textAlign: 'center' }}>CONFIDENCE (PERS. II.2)</div>
+                    <div style={{ fontSize: '20px', fontWeight: 900, color: '#b45309', textAlign: 'center' }}>
                       {(selectedRule.confidence * 100).toFixed(2)}%
                     </div>
-                    <div style={{ fontSize: '10px', color: '#92400e', fontWeight: 700, marginTop: '3px' }}>
-                      P(Y | X) = P(X ∪ Y) ÷ P(X)
+                    <div style={{ fontSize: '10px', color: '#92400e', fontWeight: 700, textAlign: 'center' }}>
+                      P(Y | X) = Count(X ∪ Y) ÷ Count(X)
                     </div>
-                    <div style={{ fontSize: '10px', color: '#b45309', marginTop: '2px' }}>
-                      {(selectedRule.support * 100).toFixed(1)}% ÷ {(selectedRule.antecedentSupport * 100).toFixed(1)}% ({xyCount}/{Math.max(1, xCount)} beli X)
+                    <div style={{ fontSize: '10.5px', color: '#92400e', fontWeight: 700, textAlign: 'center', background: '#fef3c7', borderRadius: '6px', padding: '2px 6px' }}>
+                      {xyCount} ÷ {xCount} nota beli X ({(selectedRule.support * 100).toFixed(1)}% ÷ {(selectedRule.antecedentSupport * 100).toFixed(1)}%)
+                    </div>
+                    <div style={{ fontSize: '10.5px', color: '#78350f', lineHeight: 1.4, marginTop: '3px' }}>
+                      Dari <b>{xCount} nota latih</b> yang membeli <b>{xLabel}</b>, sebanyak <b>{xyCount} nota</b> ikut membeli <b>{yLabel}</b>.
                     </div>
                   </div>
 
                   <div style={{
                     background: isPositive ? '#f5f3ff' : '#fef2f2',
                     border: `1px solid ${isPositive ? '#ddd6fe' : '#fecaca'}`,
-                    padding: '11px', borderRadius: '10px', textAlign: 'center'
+                    padding: '12px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '4px'
                   }}>
-                    <div style={{ fontSize: '10px', color: isPositive ? '#6d28d9' : '#dc2626', fontWeight: 800 }}>
+                    <div style={{ fontSize: '10px', color: isPositive ? '#6d28d9' : '#dc2626', fontWeight: 800, textAlign: 'center' }}>
                       LIFT RATIO (PERS. II.3)
                     </div>
-                    <div style={{ fontSize: '18px', fontWeight: 900, color: isPositive ? '#6d28d9' : '#dc2626', marginTop: '3px' }}>
+                    <div style={{ fontSize: '20px', fontWeight: 900, color: isPositive ? '#6d28d9' : '#dc2626', textAlign: 'center' }}>
                       {selectedRule.lift.toFixed(2)}x
                     </div>
-                    <div style={{ fontSize: '10px', color: isPositive ? '#5b21b6' : '#991b1b', fontWeight: 700, marginTop: '3px' }}>
-                      Conf(X ⇒ Y) ÷ P(Y)
+                    <div style={{ fontSize: '10px', color: isPositive ? '#5b21b6' : '#991b1b', fontWeight: 700, textAlign: 'center' }}>
+                      Lift = Conf(X ⇒ Y) ÷ P(Y)
                     </div>
-                    <div style={{ fontSize: '10px', color: isPositive ? '#6d28d9' : '#dc2626', marginTop: '2px' }}>
+                    <div style={{
+                      fontSize: '10.5px', color: isPositive ? '#5b21b6' : '#991b1b', fontWeight: 700,
+                      textAlign: 'center', background: isPositive ? '#ede9fe' : '#fee2e2', borderRadius: '6px', padding: '2px 6px'
+                    }}>
                       {(selectedRule.confidence * 100).toFixed(1)}% ÷ {(selectedRule.consequentSupport * 100).toFixed(1)}% ({yCount}/{N} beli Y)
+                    </div>
+                    <div style={{ fontSize: '10.5px', color: isPositive ? '#4c1d95' : '#7f1d1d', lineHeight: 1.4, marginTop: '3px' }}>
+                      Normalnya <b>{yLabel}</b> hanya ada di <b>{yCount}/{N} nota</b> ({(selectedRule.consequentSupport * 100).toFixed(1)}%), namun saat beli <b>{xLabel}</b> peluangnya jadi <b>{(selectedRule.confidence * 100).toFixed(1)}%</b> ({selectedRule.lift.toFixed(2)}× lipat).
                     </div>
                   </div>
                 </div>
@@ -2201,30 +2234,47 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                 {(selectedRule.leverage !== undefined || selectedRule.conviction !== undefined) && (
                   <div style={{
                     background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
-                    padding: '10px 12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px'
+                    padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px'
                   }}>
-                    <div>
-                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>LEVERAGE</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
-                        {selectedRule.leverage !== undefined ? `${(selectedRule.leverage * 100).toFixed(2)}%` : '-'}
-                      </div>
+                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>
+                      4 Metrik Validasi Lanjutan (Anti-Bias):
                     </div>
-                    <div>
-                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>CONVICTION</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#7c3aed' }}>
-                        {selectedRule.conviction !== undefined ? `${selectedRule.conviction.toFixed(2)}x` : '-'}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '8px' }}>
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '7px 9px' }}>
+                        <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>LEVERAGE</div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                          {selectedRule.leverage !== undefined ? `${(selectedRule.leverage * 100).toFixed(2)}%` : '-'}
+                        </div>
+                        <div style={{ fontSize: '9.5px', color: '#64748b', lineHeight: 1.35, marginTop: '2px' }}>
+                          Selisih nyata vs kebetulan (&gt; 0% berarti positif).
+                        </div>
                       </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>KULCZYNSKI</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#0284c7' }}>
-                        {selectedRule.kulczynski !== undefined ? `${(selectedRule.kulczynski * 100).toFixed(1)}%` : '-'}
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '7px 9px' }}>
+                        <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>CONVICTION</div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#7c3aed' }}>
+                          {selectedRule.conviction !== undefined ? `${selectedRule.conviction.toFixed(2)}x` : '-'}
+                        </div>
+                        <div style={{ fontSize: '9.5px', color: '#64748b', lineHeight: 1.35, marginTop: '2px' }}>
+                          Kekuatan arah X ⇒ Y (&gt; 1,0× makin bergantung).
+                        </div>
                       </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>IMBALANCE (IR)</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#b45309' }}>
-                        {selectedRule.imbalanceRatio !== undefined ? selectedRule.imbalanceRatio.toFixed(2) : '-'}
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '7px 9px' }}>
+                        <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>KULCZYNSKI</div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0284c7' }}>
+                          {selectedRule.kulczynski !== undefined ? `${(selectedRule.kulczynski * 100).toFixed(1)}%` : '-'}
+                        </div>
+                        <div style={{ fontSize: '9.5px', color: '#64748b', lineHeight: 1.35, marginTop: '2px' }}>
+                          Rata-rata 2 arah, kebal bias item jarang (≥ 50% kuat).
+                        </div>
+                      </div>
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '7px 9px' }}>
+                        <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#64748b' }}>IMBALANCE (IR)</div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#b45309' }}>
+                          {selectedRule.imbalanceRatio !== undefined ? selectedRule.imbalanceRatio.toFixed(2) : '-'}
+                        </div>
+                        <div style={{ fontSize: '9.5px', color: '#64748b', lineHeight: 1.35, marginTop: '2px' }}>
+                          Ketimpangan X vs Y (0 = seimbang, 1 = timpang).
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2232,12 +2282,12 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
 
                 {/* 80:20 Test Set Validation Breakdown (Selalu Tampil Informatif saat Mode Split 80:20) */}
                 {splitMode === 'chronological_80_20' && (
-                  <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '10px 12px', borderRadius: '10px', fontSize: '12px', color: '#1e3a8a' }}>
-                    <div style={{ fontWeight: 800, marginBottom: '3px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                  <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '11px 13px', borderRadius: '10px', fontSize: '12px', color: '#1e3a8a', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                       <span>Evaluasi Data Uji Kronologis 20% ({prep.testTransactions} nota terbaru):</span>
                       {prep.testTransactions > 0 && (
                         <span style={{
-                          fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px',
+                          fontSize: '10.5px', fontWeight: 800, padding: '2px 8px', borderRadius: '999px',
                           background: selectedRule.validatedOnTest ? '#dcfce7' : '#e2e8f0',
                           color: selectedRule.validatedOnTest ? '#166534' : '#475569'
                         }}>
@@ -2250,12 +2300,23 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
                         Belum terbentuk partisi uji (0 nota) karena jumlah keranjang multi-item valid saat ini ({prep.validBaskets} nota) &lt; 5 nota. Tambahkan transaksi multi-item agar split 80:20 memiliki minimal 1 nota uji.
                       </div>
                     ) : selectedRule.testLift !== undefined ? (
-                      <div>
-                        Kecocokan: <b>{selectedRule.testMatchCount ?? 0} dari {prep.testTransactions} nota uji</b> • Support Uji: <b>{((selectedRule.testSupport || 0) * 100).toFixed(1)}%</b> • Confidence Uji: <b>{((selectedRule.testConfidence || 0) * 100).toFixed(1)}%</b> • Lift Uji: <b>{selectedRule.testLift.toFixed(2)}x</b>
-                      </div>
+                      <>
+                        <div style={{ fontSize: '11.5px', lineHeight: 1.5 }}>
+                          • <b>Pembelian Bersama di Data Uji:</b> <b>{selectedRule.testMatchCount ?? 0} dari {prep.testTransactions} nota uji</b> (Support Uji: <b>{((selectedRule.testSupport || 0) * 100).toFixed(1)}%</b>)<br />
+                          • <b>Confidence Uji:</b> <b>{((selectedRule.testConfidence || 0) * 100).toFixed(1)}%</b> &nbsp;•&nbsp; <b>Lift Uji:</b> <b>{selectedRule.testLift.toFixed(2)}x</b> <i>(rasio korelasi di data uji, bukan jumlah pembelian)</i>
+                        </div>
+                        {(selectedRule.testMatchCount ?? 0) > 0 && (prep.testTransactions < 30 || (selectedRule.testMatchCount ?? 0) <= 2) && (
+                          <div style={{
+                            fontSize: '10.5px', color: '#1e40af', background: '#dbeafe',
+                            padding: '6px 9px', borderRadius: '7px', lineHeight: 1.45
+                          }}>
+                            <b>Catatan Pembacaan Uji:</b> Nilai Lift Uji <b>{selectedRule.testLift.toFixed(2)}x</b> berasal dari <b>Confidence Uji ÷ Support Y Uji</b> pada <b>{prep.testTransactions} nota uji</b> ({selectedRule.testMatchCount} nota cocok). Karena sampel uji masih relatif kecil, nilai Lift uji dapat mencapai maksimal {prep.testTransactions}× dan akan makin stabil seiring bertambahnya transaksi.
+                          </div>
+                        )}
+                      </>
                     ) : (
-                      <div>
-                        Kecocokan pada 20% data uji: <b>0 dari {prep.testTransactions} nota uji</b>.
+                      <div style={{ fontSize: '11.5px' }}>
+                        Kecocokan pada 20% data uji: <b>0 dari {prep.testTransactions} nota uji</b> (belum muncul kembali pada periode uji terbaru).
                       </div>
                     )}
                   </div>
