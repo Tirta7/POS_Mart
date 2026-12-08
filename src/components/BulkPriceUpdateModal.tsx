@@ -412,7 +412,7 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
         style={{
           background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '1080px',
           maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden',
-          boxShadow: '0 24px 54px rgba(0,0,0,0.28)', border: '1px solid #e2e8f0'
+          boxShadow: '0 24px 54px rgba(0,0,0,0.32)', border: 'none'
         }}
       >
         {/* Header */}
