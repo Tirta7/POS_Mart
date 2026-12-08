@@ -94,6 +94,14 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
   const autoAddRef = useRef(autoAddEnabled);
   useEffect(() => { autoAddRef.current = autoAddEnabled; }, [autoAddEnabled]);
   const [isAnalyzingCloud, setIsAnalyzingCloud] = useState<boolean>(false);
+  const [cloudVisionResult, setCloudVisionResult] = useState<{
+    status: 'matched' | 'unmatched' | 'error';
+    snapshot: string;
+    matchedProductId?: string | null;
+    productName?: string | null;
+    confidence?: number;
+    reason: string;
+  } | null>(null);
 
   const showToastFeedback = (type: 'success' | 'error', message: string) => {
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
@@ -412,6 +420,7 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
     if (!snap) return;
 
     setIsAnalyzingCloud(true);
+    setCloudVisionResult(null);
     const catalog = productsRef.current.map(p => ({
       id: p.id,
       name: p.name,
@@ -421,17 +430,39 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
     setIsAnalyzingCloud(false);
 
     if (!res.configured) {
-      showToastFeedback('error', 'Cloud AI butuh GEMINI_API_KEY di server');
+      setCloudVisionResult({
+        status: 'error',
+        snapshot: snap,
+        reason: res.message || 'Cloud AI butuh GEMINI_API_KEY di Back-Office → Pengaturan → Umum.',
+      });
       return;
     }
     if (res.error) {
-      showToastFeedback('error', res.error);
+      setCloudVisionResult({
+        status: 'error',
+        snapshot: snap,
+        reason: res.error,
+      });
       return;
     }
     if (res.matchedProductId) {
-      handlePickVisionProduct(res.matchedProductId);
+      playBeep(760);
+      setCloudVisionResult({
+        status: 'matched',
+        snapshot: snap,
+        matchedProductId: res.matchedProductId,
+        productName: res.productName,
+        confidence: typeof res.confidence === 'number' ? res.confidence : 0.9,
+        reason: res.reason || 'Produk cocok dengan katalog toko.',
+      });
     } else {
-      showToastFeedback('error', res.reason || 'Barang belum dikenali di katalog');
+      setCloudVisionResult({
+        status: 'unmatched',
+        snapshot: snap,
+        productName: res.productName || null,
+        confidence: typeof res.confidence === 'number' ? res.confidence : 0,
+        reason: res.reason || 'Barang pada gambar belum terdaftar di katalog toko.',
+      });
     }
   };
 
@@ -773,6 +804,98 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                   <span>{isAnalyzingCloud ? 'Menganalisa...' : 'Scan Cloud Vision AI'}</span>
                 </button>
               </div>
+
+              {/* Kartu Hasil Detail Cloud Vision AI (Tetap tampil sampai kasir klik Tambahkan / Scan Lagi) */}
+              {cloudVisionResult && (() => {
+                const matchedProd = cloudVisionResult.matchedProductId
+                  ? products.find(p => String(p.id) === String(cloudVisionResult.matchedProductId))
+                  : undefined;
+                const isMatched = cloudVisionResult.status === 'matched' && Boolean(matchedProd);
+                const isErr = cloudVisionResult.status === 'error';
+                const pct = cloudVisionResult.confidence ? Math.round(cloudVisionResult.confidence * 100) : 0;
+                return (
+                  <div style={{
+                    background: isMatched ? 'rgba(22,163,74,0.14)' : isErr ? 'rgba(220,38,38,0.14)' : 'rgba(245,158,11,0.14)',
+                    border: `1.5px solid ${isMatched ? 'rgba(34,197,94,0.55)' : isErr ? 'rgba(248,113,113,0.5)' : 'rgba(251,191,36,0.55)'}`,
+                    borderRadius: '12px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px'
+                  }}>
+                    <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                      <img
+                        src={cloudVisionResult.snapshot}
+                        alt="Snapshot AI"
+                        style={{
+                          width: '52px', height: '52px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0,
+                          border: '1px solid rgba(255,255,255,0.18)'
+                        }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '3px' }}>
+                          <span style={{
+                            fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px',
+                            background: isMatched ? '#16a34a' : isErr ? '#dc2626' : '#d97706',
+                            color: '#ffffff'
+                          }}>
+                            {isMatched
+                              ? `✓ Cloud AI Cocok${pct > 0 ? ` ${pct}%` : ''}`
+                              : isErr ? '⚠ Gangguan Cloud AI' : 'ℹ Belum Ada di Katalog'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCloudVisionResult(null)}
+                            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '2px', display: 'flex' }}
+                            title="Tutup detail"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', lineHeight: 1.25 }}>
+                          {isMatched && matchedProd
+                            ? matchedProd.name
+                            : (cloudVisionResult.productName || 'Hasil Analisis Cloud Vision AI')}
+                        </div>
+                        {isMatched && matchedProd && (
+                          <div style={{ fontSize: '11px', color: '#86efac', fontWeight: 700, marginTop: '2px' }}>
+                            Rp {Number(matchedProd.price || 0).toLocaleString('id-ID')}
+                            {matchedProd.availableStock !== undefined ? ` • Stok: ${matchedProd.availableStock}` : ''}
+                          </div>
+                        )}
+                        <div style={{ fontSize: '11.5px', color: '#e2e8f0', lineHeight: 1.4, marginTop: '4px' }}>
+                          {cloudVisionResult.reason}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        onClick={() => setCloudVisionResult(null)}
+                        style={{
+                          padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)',
+                          background: 'rgba(255,255,255,0.08)', color: '#e2e8f0', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer'
+                        }}
+                      >
+                        ↻ Scan Lagi
+                      </button>
+                      {isMatched && matchedProd && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handlePickVisionProduct(matchedProd.id);
+                            setCloudVisionResult(null);
+                          }}
+                          style={{
+                            padding: '6px 14px', borderRadius: '8px', border: 'none',
+                            background: '#16a34a', color: '#ffffff', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer',
+                            display: 'inline-flex', alignItems: 'center', gap: '4px'
+                          }}
+                        >
+                          <Plus size={13} /> Tambahkan ke Keranjang
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Top 3 Visual Match Results */}
               {visionProfiles.length === 0 ? (
