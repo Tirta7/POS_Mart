@@ -275,7 +275,7 @@ export function captureFrameDataUrl(
   return canvas.toDataURL('image/jpeg', quality);
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
+export function cosineSimilarity(a: number[], b: number[]): number {
   const len = Math.min(a.length, b.length);
   if (len === 0) return 0;
   let dot = 0;
@@ -288,6 +288,77 @@ function cosineSimilarity(a: number[], b: number[]): number {
   }
   const denom = Math.sqrt(na) * Math.sqrt(nb);
   return denom > 0 ? Math.max(0, Math.min(1, dot / denom)) : 0;
+}
+
+function sliceCosine(a: number[], b: number[], start: number, end: number): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  const lim = Math.min(end, a.length, b.length);
+  for (let i = start; i < lim; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  return denom > 0 ? Math.max(0, Math.min(1, dot / denom)) : 0;
+}
+
+/**
+ * Pearson correlation (mean-centered) pada potongan fitur agar latar belakang acak
+ * tidak ikut mendapat skor tinggi seperti cosine pada vektor positif biasa.
+ */
+function slicePearsonNormalized(a: number[], b: number[], start: number, end: number): number {
+  const lim = Math.min(end, a.length, b.length);
+  const n = lim - start;
+  if (n <= 1) return 0;
+  let meanA = 0;
+  let meanB = 0;
+  for (let i = start; i < lim; i++) {
+    meanA += a[i];
+    meanB += b[i];
+  }
+  meanA /= n;
+  meanB /= n;
+
+  let cov = 0;
+  let varA = 0;
+  let varB = 0;
+  for (let i = start; i < lim; i++) {
+    const da = a[i] - meanA;
+    const db = b[i] - meanB;
+    cov += da * db;
+    varA += da * da;
+    varB += db * db;
+  }
+  const denom = Math.sqrt(varA * varB);
+  if (denom < 1e-6) return 0;
+  const corr = Math.max(-1, Math.min(1, cov / denom)); // -1..1
+  return Math.max(0, corr); // hanya korelasi positif yang bernilai > 0
+}
+
+/**
+ * Skor kemiripan multi-kanal ketat untuk vektor 128-dimensi (kompatibel penuh dengan sampel lama):
+ * - 0..35  : HSV Color Histogram
+ * - 36..62 : Spatial 3x3 Mean RGB (mean-centered Pearson)
+ * - 63..126: Mini-HOG 4x4x4 Edges (mean-centered Pearson)
+ */
+function strictVisualSimilarity(frameVec: number[], sampleVec: number[]): number {
+  if (frameVec.length < 127 || sampleVec.length < 127) {
+    return cosineSimilarity(frameVec, sampleVec);
+  }
+  const hsvSim = sliceCosine(frameVec, sampleVec, 0, 36);
+  const rgbCorr = slicePearsonNormalized(frameVec, sampleVec, 36, 63);
+  const hogCorr = slicePearsonNormalized(frameVec, sampleVec, 63, 127);
+  const fullCos = cosineSimilarity(frameVec, sampleVec);
+
+  let combined = hsvSim * 0.34 + rgbCorr * 0.28 + hogCorr * 0.26 + fullCos * 0.12;
+
+  // Penalti ketat jika warna, tata letak warna, atau struktur tepi tidak cocok (mencegah deteksi tembok/latar acak)
+  if (hsvSim < 0.72 || rgbCorr < 0.55 || hogCorr < 0.45) {
+    combined *= 0.65;
+  }
+  return Math.max(0, Math.min(1, combined));
 }
 
 /**
@@ -311,7 +382,7 @@ export function matchFrameAgainstProfiles(
     if (!catProd) continue;
 
     const scores = prof.signatures
-      .map(sig => cosineSimilarity(frameVector, sig))
+      .map(sig => strictVisualSimilarity(frameVector, sig))
       .sort((a, b) => b - a);
 
     // Gunakan rata-rata top-2 sudut terbaik agar stabil terhadap rotasi/pantulan cahaya

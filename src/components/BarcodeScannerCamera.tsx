@@ -8,6 +8,7 @@ import {
   captureFrameDataUrl,
   matchFrameAgainstProfiles,
   detectProductWithCloudVision,
+  cosineSimilarity,
   type VisionProductProfile,
   type VisionMatchCandidate,
 } from '../utils/visionAi';
@@ -79,6 +80,8 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
     count: 0,
     lastAddedAt: 0,
   });
+  const prevFrameVecRef = useRef<number[] | null>(null);
+  const visionReadyAtRef = useRef<number>(0);
 
   const [visionProfiles, setVisionProfiles] = useState<VisionProductProfile[]>(() => loadLocalVisionProfiles());
   const [hasCloudVision, setHasCloudVision] = useState<boolean>(false);
@@ -245,6 +248,10 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
           await visionVideoRef.current.play();
           if (!active) return;
           setError('');
+          // Beri jeda 1.2 detik saat kamera baru terbuka agar tidak langsung salah scan
+          visionReadyAtRef.current = Date.now() + 1200;
+          prevFrameVecRef.current = null;
+          stableStreakRef.current.count = 0;
 
           // Loop deteksi real-time (~3.5 fps agar super ringan di CPU)
           visionIntervalRef.current = setInterval(() => {
@@ -257,12 +264,28 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
 
             const vec = extractVisualSignature(vid, 0.68);
             if (!vec) return;
+
+            const now = Date.now();
+            // 1) Cek kestabilan kamera (anti salah scan saat kamera digerakkan ke sembarang tempat)
+            const prevVec = prevFrameVecRef.current;
+            prevFrameVecRef.current = vec;
+            const frameStillness = prevVec ? cosineSimilarity(vec, prevVec) : 0;
+
             const ranked = matchFrameAgainstProfiles(vec, profiles, productsRef.current).slice(0, 3);
             setVisionMatches(ranked);
 
-            const now = Date.now();
-            if (ranked.length > 0 && ranked[0].score >= 0.78) {
-              const top = ranked[0];
+            // Tunggu masa warmup selesai & kamera benar-benar diam pada objek
+            if (now < visionReadyAtRef.current || frameStillness < 0.965) {
+              stableStreakRef.current.count = 0;
+              return;
+            }
+
+            const top = ranked[0];
+            const second = ranked[1];
+            // 2) Wajib skor ketat >= 0.80 DAN unggul jelas >= 0.08 dari kandidat ke-2 (anti ambigu)
+            const isClearWinner = !second || (top.score - second.score) >= 0.08;
+
+            if (top && top.score >= 0.80 && isClearWinner) {
               if (stableStreakRef.current.productId === top.productId) {
                 stableStreakRef.current.count += 1;
               } else {
@@ -270,8 +293,9 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                 stableStreakRef.current.count = 1;
               }
 
-              if (stableStreakRef.current.count >= 2 && now - stableStreakRef.current.lastAddedAt > 1800) {
-                if (autoAddRef.current && top.score >= 0.84) {
+              // 3) Wajib konsisten 4 frame diam berturut-turut (~1.1 detik) sebelum popup muncul
+              if (stableStreakRef.current.count >= 4 && now - stableStreakRef.current.lastAddedAt > 2000) {
+                if (autoAddRef.current && top.score >= 0.88) {
                   stableStreakRef.current.lastAddedAt = now;
                   stableStreakRef.current.count = 0;
                   handlePickVisionProduct(top.productId);
@@ -327,11 +351,13 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
     if (!pendingVisionConfirm) return;
     handlePickVisionProduct(pendingVisionConfirm.productId);
     stableStreakRef.current = { productId: '', count: 0, lastAddedAt: Date.now() };
+    prevFrameVecRef.current = null;
     setPendingVisionConfirm(null);
   };
 
   const handleRescanFromPopup = () => {
-    stableStreakRef.current = { productId: '', count: 0, lastAddedAt: Date.now() - 400 };
+    stableStreakRef.current = { productId: '', count: 0, lastAddedAt: Date.now() };
+    prevFrameVecRef.current = null;
     setPendingVisionConfirm(null);
   };
 
@@ -562,9 +588,9 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                 <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <div style={{
                     width: '68%', height: '76%', position: 'relative',
-                    border: `2px solid ${topPct >= 75 ? '#22c55e' : topPct >= 58 ? '#f59e0b' : 'rgba(168,85,247,0.75)'}`,
+                    border: `2px solid ${topPct >= 80 ? '#22c55e' : topPct >= 65 ? '#f59e0b' : 'rgba(168,85,247,0.75)'}`,
                     borderRadius: '12px',
-                    boxShadow: topPct >= 75 ? '0 0 22px rgba(34,197,94,0.35)' : '0 0 18px rgba(168,85,247,0.22)',
+                    boxShadow: topPct >= 80 ? '0 0 22px rgba(34,197,94,0.35)' : '0 0 18px rgba(168,85,247,0.22)',
                     transition: 'border-color 0.2s'
                   }}>
                     <div style={{
@@ -572,12 +598,12 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                       display: 'flex', justifyContent: 'space-between', alignItems: 'center'
                     }}>
                       <span style={{
-                        background: topPct >= 75 ? '#16a34a' : topPct >= 58 ? '#d97706' : '#7c3aed',
+                        background: topPct >= 80 ? '#16a34a' : topPct >= 65 ? '#d97706' : '#7c3aed',
                         color: '#ffffff', fontSize: '10.5px', fontWeight: 800,
                         padding: '2px 8px', borderRadius: '6px',
                         maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
                       }}>
-                        {topMatch && topPct >= 55
+                        {topMatch && topPct >= 65
                           ? `${topMatch.productName} • ${topPct}%`
                           : 'AI VISION SCANNING...'}
                       </span>
@@ -693,7 +719,7 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                     style={{ accentColor: '#22c55e', width: '14px', height: '14px' }}
                   />
                   <Zap size={13} color={autoAddEnabled ? '#4ade80' : '#9ca3af'} />
-                  <span>Auto-Tambah (≥84%)</span>
+                  <span>Auto-Tambah (≥88%)</span>
                 </label>
 
                 <button
@@ -723,14 +749,21 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {visionMatches.map((m, idx) => {
+                  {visionMatches.filter(m => m.score >= 0.55).length === 0 ? (
+                    <div style={{
+                      background: '#1c1f26', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px',
+                      padding: '10px 12px', fontSize: '11.5px', color: '#94a3b8', textAlign: 'center'
+                    }}>
+                      Arahkan &amp; tahan produk diam di dalam kotak bidik untuk mendeteksi...
+                    </div>
+                  ) : visionMatches.filter(m => m.score >= 0.55).map((m, idx) => {
                     const prod = products.find(p => p.id === m.productId);
                     const pct = Math.round(m.score * 100);
                     return (
                       <div key={m.productId} style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
-                        background: idx === 0 && pct >= 72 ? 'rgba(34,197,94,0.12)' : '#1c1f26',
-                        border: '1px solid', borderColor: idx === 0 && pct >= 72 ? 'rgba(34,197,94,0.4)' : 'rgba(255,255,255,0.08)',
+                        background: idx === 0 && pct >= 80 ? 'rgba(34,197,94,0.12)' : '#1c1f26',
+                        border: '1px solid', borderColor: idx === 0 && pct >= 80 ? 'rgba(34,197,94,0.4)' : 'rgba(255,255,255,0.08)',
                         borderRadius: '10px', padding: '7px 10px'
                       }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
