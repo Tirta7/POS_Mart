@@ -96,17 +96,29 @@ export async function saveVisionProfilesToServer(profiles: VisionProductProfile[
 export async function upsertVisionProfile(
   profile: VisionProductProfile
 ): Promise<VisionProductProfile[]> {
-  const existing = loadLocalVisionProfiles();
-  const idx = existing.findIndex(
-    p =>
-      String(p.productId) === String(profile.productId) ||
-      p.productName.trim().toLowerCase() === profile.productName.trim().toLowerCase()
-  );
-  let next: VisionProductProfile[];
-  if (idx >= 0) {
-    next = existing.map((p, i) => (i === idx ? profile : p));
-  } else {
-    next = [profile, ...existing];
+  return upsertManyVisionProfiles([profile]);
+}
+
+export async function upsertManyVisionProfiles(
+  incomingProfiles: VisionProductProfile[]
+): Promise<VisionProductProfile[]> {
+  if (!incomingProfiles || incomingProfiles.length === 0) {
+    return loadLocalVisionProfiles();
+  }
+  let next = [...loadLocalVisionProfiles()];
+  for (const profile of incomingProfiles) {
+    if (!profile.signatures || profile.signatures.length === 0) continue;
+    const pNameLower = profile.productName.trim().toLowerCase();
+    const idx = next.findIndex(
+      p =>
+        String(p.productId) === String(profile.productId) ||
+        (pNameLower.length > 0 && p.productName.trim().toLowerCase() === pNameLower)
+    );
+    if (idx >= 0) {
+      next = next.map((p, i) => (i === idx ? profile : p));
+    } else {
+      next = [profile, ...next];
+    }
   }
   const res = await saveVisionProfilesToServer(next);
   return res.profiles;

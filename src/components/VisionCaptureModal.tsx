@@ -37,11 +37,11 @@ export const VisionCaptureModal: React.FC<VisionCaptureModalProps> = ({
   // Reset saat dibuka
   useEffect(() => {
     if (!isOpen) return;
-    if (initialSignatures.length > 0 && initialThumbnail) {
+    if (initialSignatures.length > 0) {
       setSamples(
         initialSignatures.map((sig, idx) => ({
           id: `init-${idx}`,
-          thumb: initialThumbnail,
+          thumb: initialThumbnail || '',
           signature: sig,
         }))
       );

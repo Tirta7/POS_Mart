@@ -16,6 +16,7 @@ import {
   fetchVisionProfilesFromServer,
   saveLocalVisionProfiles,
   upsertVisionProfile,
+  upsertManyVisionProfiles,
   VISION_PROFILES_EVENT,
   type VisionProductProfile,
 } from '../../utils/visionAi';
@@ -418,11 +419,24 @@ const StockManagement: React.FC = () => {
             sellingPrice: v.sellingPrice !== '' && cleanNum(v.sellingPrice) > 0 ? cleanNum(v.sellingPrice) : undefined,
             wholesalePrice: v.wholesalePrice !== '' && cleanNum(v.wholesalePrice) > 0 ? cleanNum(v.wholesalePrice) : undefined,
             image: v.image ? v.image.trim() : undefined,
-          }))
+          })),
+          visionSignatures: pendingVisionSignatures.length > 0
+            ? [...pendingVisionSignatures]
+            : (draftItems[draftIdx]?.visionSignatures || undefined),
         };
         const nextItems = [...draftItems];
         nextItems[draftIdx] = updatedItem;
         saveDrafts([{ grNumber: 'GLOBAL-DRAFT', savedAt: new Date().toISOString(), draftId: 'DRAFT-GLOBAL', items: nextItems }]);
+        if (pendingVisionSignatures.length > 0) {
+          const savedProfiles = await upsertVisionProfile({
+            productId: updatedItem.id,
+            productName: cleanName,
+            signatures: [...pendingVisionSignatures],
+            thumbnail: image || undefined,
+            updatedAt: new Date().toISOString(),
+          });
+          setVisionProfiles(savedProfiles);
+        }
         setDraftToast(`Perubahan draf "${cleanName}" berhasil disimpan!`);
         setTimeout(() => setDraftToast(null), 3500);
         resetForm();
@@ -648,7 +662,8 @@ const StockManagement: React.FC = () => {
           sellingPrice: v.sellingPrice !== '' && cleanNum(v.sellingPrice) > 0 ? cleanNum(v.sellingPrice) : undefined,
           wholesalePrice: v.wholesalePrice !== '' && cleanNum(v.wholesalePrice) > 0 ? cleanNum(v.wholesalePrice) : undefined,
           image: v.image ? v.image.trim() : undefined,
-        }))
+        })),
+        visionSignatures: pendingVisionSignatures.length > 0 ? [...pendingVisionSignatures] : undefined,
       };
       const nextItems = [...draftItems, newItem];
       
@@ -657,13 +672,14 @@ const StockManagement: React.FC = () => {
 
       // Simpan sampel Visual AI untuk produk baru jika direkam dengan kamera record
       if (pendingVisionSignatures.length > 0) {
-        upsertVisionProfile({
+        const savedProfiles = await upsertVisionProfile({
           productId: finalId,
           productName: cleanName,
           signatures: [...pendingVisionSignatures],
           thumbnail: image || undefined,
           updatedAt: new Date().toISOString(),
-        }).then(setVisionProfiles);
+        });
+        setVisionProfiles(savedProfiles);
       }
       
       setDraftToast(`"${cleanName}" (${totalQty} ${unit}${boxQty ? ` / ${boxQty} Dus` : ''}) ditambahkan ke Draf. Belum tampil di Kasir POS sebelum diposting.`);
@@ -757,6 +773,23 @@ const StockManagement: React.FC = () => {
   // Terapkan item ke stok (stok bertambah / produk baru muncul di Kasir POS)
   const applyItemsToStock = async (items: any[], docNo: string) => {
     const mutationLines: MutationLine[] = [];
+    const visionProfilesToPersist: VisionProductProfile[] = [];
+    const currentVisionProfiles = loadLocalVisionProfiles();
+    const resolveItemVisionSigs = (item: any): { signatures: number[][]; thumbnail?: string } | null => {
+      if (Array.isArray(item.visionSignatures) && item.visionSignatures.length > 0) {
+        return { signatures: item.visionSignatures, thumbnail: item.image || undefined };
+      }
+      const itemNameLower = String(item.name || '').trim().toLowerCase();
+      const matched = currentVisionProfiles.find(
+        vp =>
+          String(vp.productId) === String(item.id) ||
+          (itemNameLower.length > 0 && vp.productName.trim().toLowerCase() === itemNameLower)
+      );
+      if (matched && matched.signatures.length > 0) {
+        return { signatures: matched.signatures, thumbnail: item.image || matched.thumbnail };
+      }
+      return null;
+    };
     // Proses seluruh item secara paralel (jauh lebih cepat daripada loop serial satu-per-satu)
     await Promise.all(items.map(async (item) => {
       // Item draf lama (sebelum fitur ini) sudah pernah masuk stok -> jangan ditambah dua kali
@@ -834,6 +867,16 @@ const StockManagement: React.FC = () => {
         } else {
           mutationLines.push({ productId: existing.id, qty: qtyIn, purchasePrice: buyPrice, name: item.name, unit: item.unit });
         }
+        const visEx = resolveItemVisionSigs(item);
+        if (visEx) {
+          visionProfilesToPersist.push({
+            productId: existing.id,
+            productName: existing.name || item.name,
+            signatures: visEx.signatures,
+            thumbnail: visEx.thumbnail || existing.image || undefined,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       } else {
         const createdProd = await addProduct({
           id: item.id,
@@ -874,15 +917,30 @@ const StockManagement: React.FC = () => {
         } else {
           mutationLines.push({ productId: createdProd.id, qty: qtyIn, purchasePrice: buyPrice, name: item.name, unit: item.unit });
         }
+        const visNew = resolveItemVisionSigs(item);
+        if (visNew) {
+          visionProfilesToPersist.push({
+            productId: createdProd.id,
+            productName: createdProd.name || item.name,
+            signatures: visNew.signatures,
+            thumbnail: visNew.thumbnail || createdProd.image || undefined,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
     }));
+    // Sinkronkan seluruh profil Visual AI dari draf yang diposting ke ID produk permanen di PostgreSQL
+    if (visionProfilesToPersist.length > 0) {
+      const updatedProfiles = await upsertManyVisionProfiles(visionProfilesToPersist);
+      setVisionProfiles(updatedProfiles);
+    }
     // Mutasi stok: Barang Masuk (IN) per dokumen GR
     await recordStockMutation('IN', docNo, mutationLines, 'Penerimaan Barang (GR)');
   };
 
   const writePostedLog = (ref: string, items: any[]) => {
-    // Bersihkan base64 image dari log localStorage agar tidak memenuhi kuota browser dan bikin freeze
-    const cleanItems = items.map(({ image, ...rest }: any) => rest);
+    // Bersihkan base64 image & visionSignatures dari log localStorage agar tidak memenuhi kuota browser dan bikin freeze
+    const cleanItems = items.map(({ image, visionSignatures, ...rest }: any) => rest);
     const log = {
       grNumber: ref,
       postedAt: new Date().toISOString(),
@@ -973,11 +1031,13 @@ const StockManagement: React.FC = () => {
     setMinWholesaleQty(p.minWholesaleQty ? p.minWholesaleQty : '');
     setMinStock(p.minStock || 0);
     setImage(p.image || '');
+    const draftVisionSigs: number[][] = Array.isArray(p.visionSignatures) ? p.visionSignatures : [];
     const existingVision = visionProfiles.find(
       vp => String(vp.productId) === String(p.id) || vp.productName.trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
     );
-    if (existingVision && existingVision.signatures.length > 0) {
-      setPendingVisionSignatures(existingVision.signatures);
+    const loadedVisionSigs = draftVisionSigs.length > 0 ? draftVisionSigs : (existingVision?.signatures || []);
+    if (loadedVisionSigs.length > 0) {
+      setPendingVisionSignatures(loadedVisionSigs);
       setImageInputMode('vision_record');
     } else {
       setPendingVisionSignatures([]);
@@ -1195,9 +1255,20 @@ const StockManagement: React.FC = () => {
   const findVisionProfile = (p: any): VisionProductProfile | undefined => {
     if (!p) return undefined;
     const pname = String(p.name || '').trim().toLowerCase();
-    return visionProfiles.find(
+    const found = visionProfiles.find(
       vp => String(vp.productId) === String(p.id) || vp.productName.trim().toLowerCase() === pname
     );
+    if (found && found.signatures.length > 0) return found;
+    if (Array.isArray(p.visionSignatures) && p.visionSignatures.length > 0) {
+      return {
+        productId: String(p.id),
+        productName: String(p.name || ''),
+        signatures: p.visionSignatures,
+        thumbnail: p.image || undefined,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    return undefined;
   };
 
   const visionTrainedCount = useMemo(() => {
