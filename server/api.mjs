@@ -174,8 +174,8 @@ const syncProductVariants = async (tx, tenantId, productId, variants) => {
   return incomingIds.size;
 };
 
-// Middleware CORS dan Auth
-app.use('/api/saas', async (req, res, next) => {
+// Middleware CORS dan Auth (berlaku untuk seluruh endpoint /api/saas dan /api/analytics)
+app.use(['/api/saas', '/api/analytics'], async (req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, PATCH, DELETE');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-tenant-id');

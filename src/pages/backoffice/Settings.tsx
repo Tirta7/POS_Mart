@@ -104,7 +104,7 @@ const Settings: React.FC = () => {
     maskedKey: '',
   });
   const [savingGeminiKey, setSavingGeminiKey] = useState(false);
-  const [geminiFeedback, setGeminiFeedback] = useState<string>('');
+  const [geminiFeedback, setGeminiFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
   useEffect(() => {
     fetch('/api/analytics/vision/config', { headers: { 'x-tenant-id': 'TID-DEMO-123' } })
@@ -118,7 +118,7 @@ const Settings: React.FC = () => {
   const handleSaveGeminiKey = async (clearKey: boolean = false) => {
     if (savingGeminiKey) return;
     setSavingGeminiKey(true);
-    setGeminiFeedback('');
+    setGeminiFeedback(null);
     try {
       const res = await fetch('/api/analytics/vision/config', {
         method: 'POST',
@@ -129,10 +129,13 @@ const Settings: React.FC = () => {
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan Gemini API Key');
       setGeminiStatus({ configured: Boolean(data.configured), source: data.source || 'none', maskedKey: data.maskedKey || '' });
       setGeminiKeyInput('');
-      setGeminiFeedback(clearKey ? 'API Key di database dihapus.' : 'Gemini API Key berhasil disimpan & langsung aktif untuk Cloud Vision AI!');
-      setTimeout(() => setGeminiFeedback(''), 4500);
+      setGeminiFeedback({
+        text: clearKey ? 'API Key di database dihapus.' : 'Gemini API Key berhasil disimpan & langsung aktif untuk Cloud Vision AI!',
+        isError: false,
+      });
+      setTimeout(() => setGeminiFeedback(null), 4500);
     } catch (err: any) {
-      setGeminiFeedback(err?.message || 'Gagal menyimpan API Key');
+      setGeminiFeedback({ text: err?.message || 'Gagal menyimpan API Key', isError: true });
     } finally {
       setSavingGeminiKey(false);
     }
@@ -476,8 +479,8 @@ const Settings: React.FC = () => {
                       )}
                     </div>
                     {geminiFeedback && (
-                      <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803d', marginTop: '6px' }}>
-                        {geminiFeedback}
+                      <div style={{ fontSize: '11.5px', fontWeight: 700, color: geminiFeedback.isError ? '#dc2626' : '#15803d', marginTop: '6px' }}>
+                        {geminiFeedback.text}
                       </div>
                     )}
                     <p style={{ fontSize: '0.73rem', color: '#6b7280', marginTop: '6px', marginBottom: 0 }}>
