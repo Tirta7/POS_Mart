@@ -273,7 +273,7 @@ export const BundleManagerModal: React.FC<Props> = ({
         style={{
           background: '#ffffff', borderRadius: '18px', width: '100%', maxWidth: '940px',
           maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden',
-          boxShadow: '0 24px 60px rgba(0,0,0,0.28)', border: '1px solid #e2e8f0'
+          boxShadow: '0 24px 60px rgba(0,0,0,0.32)', border: 'none'
         }}
       >
         {/* Header */}

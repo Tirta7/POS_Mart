@@ -2063,7 +2063,7 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
               style={{
                 background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '700px',
                 maxHeight: '90vh', display: 'flex', flexDirection: 'column',
-                overflow: 'hidden', boxShadow: '0 24px 48px rgba(0,0,0,0.24)', border: '1px solid #e2e8f0'
+                overflow: 'hidden', boxShadow: '0 24px 48px rgba(0,0,0,0.30)', border: 'none'
               }}
             >
               {/* Modal Header */}
