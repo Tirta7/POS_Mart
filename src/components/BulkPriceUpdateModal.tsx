@@ -8,7 +8,7 @@ interface BulkPriceUpdateModalProps {
   products: Product[];
   categories: string[];
   initialCategory?: string;
-  onSuccess: (updatedCount: number) => Promise<void> | void;
+  onSuccess: (updatedCount: number, updatedIds: string[]) => Promise<void> | void;
 }
 
 type Direction = 'up' | 'down';
@@ -355,7 +355,7 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
         throw new Error(data.error || 'Gagal menyimpan perubahan harga massal ke database.');
       }
 
-      await onSuccess(data.updatedCount || updates.length);
+      await onSuccess(data.updatedCount || updates.length, Array.isArray(data.updatedIds) ? data.updatedIds : updates.map(u => u.id));
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Terjadi kesalahan saat menyimpan perubahan harga.');

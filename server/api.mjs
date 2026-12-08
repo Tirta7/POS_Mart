@@ -701,6 +701,98 @@ app.post('/api/saas/products/bulk-price', async (req, res) => {
   }
 });
 
+// ==========================================
+// ENDPOINT AKSI MASSAL PRODUK (PINDAH KATEGORI / AKTIF-NONAKTIF)
+// ==========================================
+app.post('/api/saas/products/bulk-action', async (req, res) => {
+  try {
+    const { action, productIds, categoryName, isActive } = req.body || {};
+    const ids = Array.isArray(productIds) ? productIds.map(x => String(x || '').trim()).filter(Boolean) : [];
+    if (ids.length === 0) {
+      return res.status(400).json({ error: 'Pilih minimal 1 produk.' });
+    }
+
+    if (action === 'move_category') {
+      const catName = String(categoryName || '').trim();
+      if (!catName) return res.status(400).json({ error: 'Nama kategori tujuan wajib diisi.' });
+      let cat = await prisma.category.findFirst({
+        where: { tenant_id: req.tenantId, name: { equals: catName, mode: 'insensitive' } }
+      });
+      if (!cat) {
+        cat = await prisma.category.create({ data: { tenant_id: req.tenantId, name: catName } });
+      }
+      const result = await prisma.product.updateMany({
+        where: { id: { in: ids }, tenant_id: req.tenantId },
+        data: { category_id: cat.id }
+      });
+      invalidateProductsCache(req.tenantId);
+      notifyTenant(req.tenantId, 'products');
+      notifyTenant(req.tenantId, 'categories');
+      return res.json({ success: true, updatedCount: result.count, categoryName: cat.name });
+    }
+
+    if (action === 'set_active') {
+      const activeFlag = Boolean(isActive);
+      const result = await prisma.product.updateMany({
+        where: { id: { in: ids }, tenant_id: req.tenantId },
+        data: { is_active: activeFlag }
+      });
+      invalidateProductsCache(req.tenantId);
+      notifyTenant(req.tenantId, 'products');
+      return res.json({ success: true, updatedCount: result.count, isActive: activeFlag });
+    }
+
+    return res.status(400).json({ error: 'Aksi massal tidak dikenali.' });
+  } catch (err) {
+    console.error('Error bulk product action:', err);
+    res.status(500).json({ error: err.message || 'Gagal menjalankan aksi massal' });
+  }
+});
+
+// ==========================================
+// ENDPOINT PELACAKAN TANGGAL KADALUARSA (EXPIRY DATE / FEFO)
+// ==========================================
+app.get('/api/saas/products/expiry', async (req, res) => {
+  try {
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'product_expiry_dates' } }
+    });
+    const map = draft ? JSON.parse(draft.value) : {};
+    res.json({ expiryMap: map && typeof map === 'object' ? map : {} });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/products/expiry', async (req, res) => {
+  try {
+    const updates = req.body?.updates;
+    if (!updates || typeof updates !== 'object') {
+      return res.status(400).json({ error: 'Data tanggal kadaluarsa tidak valid.' });
+    }
+    const existing = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'product_expiry_dates' } }
+    });
+    const nextMap = existing ? JSON.parse(existing.value) : {};
+    for (const [pid, dateStr] of Object.entries(updates)) {
+      const clean = String(dateStr || '').trim();
+      if (!clean) {
+        delete nextMap[pid];
+      } else {
+        nextMap[pid] = clean;
+      }
+    }
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'product_expiry_dates' } },
+      update: { value: JSON.stringify(nextMap) },
+      create: { tenant_id: req.tenantId, key: 'product_expiry_dates', value: JSON.stringify(nextMap) }
+    });
+    res.json({ success: true, expiryMap: nextMap });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.put('/api/saas/products/:id', handleUpdateProduct);
 app.patch('/api/saas/products/:id', handleUpdateProduct);
 
@@ -3180,15 +3272,75 @@ app.post('/api/analytics/bundles', async (req, res) => {
 // ==========================================
 // ENDPOINT VISION AI (DETEKSI VISUAL PRODUK / RECORD SAMPEL KAMERA)
 // ==========================================
-app.get('/api/analytics/vision/profiles', async (req, res) => {
+async function getTenantGeminiKey(tenantId) {
   try {
     const draft = await prisma.draft.findUnique({
-      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'vision_ai_profiles' } }
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'ai_vision_config' } }
     });
+    if (draft?.value) {
+      const parsed = JSON.parse(draft.value);
+      const dbKey = String(parsed?.geminiApiKey || '').trim();
+      if (dbKey) return { key: dbKey, source: 'database' };
+    }
+  } catch {
+    // Fallback ke env
+  }
+  const envKey = String(process.env.GEMINI_API_KEY || '').trim();
+  if (envKey) return { key: envKey, source: 'env' };
+  return { key: '', source: 'none' };
+}
+
+function maskApiKey(k) {
+  if (!k) return '';
+  if (k.length <= 10) return '••••••';
+  return `${k.slice(0, 6)}••••••${k.slice(-4)}`;
+}
+
+app.get('/api/analytics/vision/config', async (req, res) => {
+  try {
+    const resolved = await getTenantGeminiKey(req.tenantId);
+    res.json({
+      configured: Boolean(resolved.key),
+      source: resolved.source,
+      maskedKey: maskApiKey(resolved.key)
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/analytics/vision/config', async (req, res) => {
+  try {
+    const rawKey = String(req.body?.geminiApiKey || '').trim();
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'ai_vision_config' } },
+      update: { value: JSON.stringify({ geminiApiKey: rawKey, updatedAt: new Date().toISOString() }) },
+      create: { tenant_id: req.tenantId, key: 'ai_vision_config', value: JSON.stringify({ geminiApiKey: rawKey, updatedAt: new Date().toISOString() }) }
+    });
+    const resolved = await getTenantGeminiKey(req.tenantId);
+    res.json({
+      success: true,
+      configured: Boolean(resolved.key),
+      source: resolved.source,
+      maskedKey: maskApiKey(resolved.key)
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/analytics/vision/profiles', async (req, res) => {
+  try {
+    const [draft, resolvedKey] = await Promise.all([
+      prisma.draft.findUnique({
+        where: { tenant_id_key: { tenant_id: req.tenantId, key: 'vision_ai_profiles' } }
+      }),
+      getTenantGeminiKey(req.tenantId)
+    ]);
     const profiles = draft ? JSON.parse(draft.value) : [];
     res.json({
       profiles: Array.isArray(profiles) ? profiles : [],
-      hasCloudVision: Boolean(process.env.GEMINI_API_KEY)
+      hasCloudVision: Boolean(resolvedKey.key)
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3215,11 +3367,11 @@ app.post('/api/analytics/vision/profiles', async (req, res) => {
 
 app.post('/api/analytics/vision/detect', async (req, res) => {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const { key: apiKey } = await getTenantGeminiKey(req.tenantId);
     if (!apiKey) {
       return res.json({
         configured: false,
-        message: 'GEMINI_API_KEY belum diset di server. Gunakan deteksi lokal dari sampel Record Visual AI.'
+        message: 'GEMINI_API_KEY belum diatur. Atur di Back-Office → Pengaturan → Cloud Vision AI, atau gunakan Rekam Visual AI offline.'
       });
     }
     const { imageBase64, catalog = [] } = req.body || {};

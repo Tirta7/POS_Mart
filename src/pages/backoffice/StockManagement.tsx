@@ -5,6 +5,8 @@ import { useDraftStore } from '../../store/useDraftStore';
 import { BundleManagerModal } from '../../components/BundleManagerModal';
 import { VisionCaptureModal } from '../../components/VisionCaptureModal';
 import { BulkPriceUpdateModal } from '../../components/BulkPriceUpdateModal';
+import { BulkShelfLabelModal } from '../../components/BulkShelfLabelModal';
+import { StockOpnameModal } from '../../components/StockOpnameModal';
 import {
   loadLocalBundles,
   fetchBundlesFromServer,
@@ -26,7 +28,7 @@ import { getSocket } from '../../utils/socket';
 import { 
   Plus, Save, CheckCircle, PackageCheck, Edit2, Trash2, X, ArrowDownToLine, 
   Camera, Search, FileText, AlertTriangle, Printer, LayoutGrid, Package, 
-  Eye, EyeOff, RefreshCw, Download, DollarSign, TrendingUp, Copy, Check, Tag, Layers 
+  Eye, EyeOff, RefreshCw, Download, DollarSign, TrendingUp, Copy, Check, Tag, Layers, ClipboardCheck, Calendar 
 } from 'lucide-react';
 import { generateInternalBarcode, isInternalBarcode, generateAutoSKU } from '../../utils/barcode';
 import { recordStockMutation, makeDocNo } from '../../utils/stockMutation';
@@ -55,10 +57,18 @@ const StockManagement: React.FC = () => {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
-  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT' | 'VISION'>('ALL');
+  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT' | 'VISION' | 'EXPIRING'>('ALL');
   const [bundles, setBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
   const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
   const [isBulkPriceOpen, setIsBulkPriceOpen] = useState(false);
+  const [isShelfLabelOpen, setIsShelfLabelOpen] = useState(false);
+  const [shelfLabelInitIds, setShelfLabelInitIds] = useState<string[] | undefined>(undefined);
+  const [isOpnameOpen, setIsOpnameOpen] = useState(false);
+  const [expiryMap, setExpiryMap] = useState<Record<string, string>>({});
+  const [expiryDate, setExpiryDate] = useState<string>('');
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
+  const [bulkTargetCategory, setBulkTargetCategory] = useState<string>('');
+  const [isBulkActionRunning, setIsBulkActionRunning] = useState<boolean>(false);
   const [visionProfiles, setVisionProfiles] = useState<VisionProductProfile[]>(() => loadLocalVisionProfiles());
   const [imageInputMode, setImageInputMode] = useState<'standard' | 'vision_record'>('standard');
   const [pendingVisionSignatures, setPendingVisionSignatures] = useState<number[][]>([]);
@@ -68,6 +78,10 @@ const StockManagement: React.FC = () => {
   useEffect(() => {
     fetchBundlesFromServer().then(setBundles);
     fetchVisionProfilesFromServer().then(res => setVisionProfiles(res.profiles));
+    fetch('/api/saas/products/expiry', { headers: { 'x-tenant-id': 'TID-DEMO-123' } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d?.expiryMap && typeof d.expiryMap === 'object') setExpiryMap(d.expiryMap); })
+      .catch(() => {});
     const onBundlesEvent = (e: Event) => {
       const custom = e as CustomEvent<ProductBundle[]>;
       if (Array.isArray(custom.detail)) setBundles(custom.detail);
@@ -292,6 +306,7 @@ const StockManagement: React.FC = () => {
     setImage('');
     setImageInputMode('standard');
     setPendingVisionSignatures([]);
+    setExpiryDate('');
     setVariants([]);
     setIsVariantEnabled(false);
     setBoxBarcode('');
@@ -553,6 +568,22 @@ const StockManagement: React.FC = () => {
           }).then(setVisionProfiles);
         }
 
+        // Simpan tanggal kadaluarsa (opsional) ke database
+        if (expiryDate !== (expiryMap[original.id] || '')) {
+          const nextDate = expiryDate.trim();
+          setExpiryMap(prev => {
+            const copy = { ...prev };
+            if (nextDate) copy[original.id] = nextDate;
+            else delete copy[original.id];
+            return copy;
+          });
+          fetch('/api/saas/products/expiry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-DEMO-123' },
+            body: JSON.stringify({ updates: { [original.id]: nextDate } })
+          }).catch(() => {});
+        }
+
         // 2. Tutup drawer dan tampilkan toast sukses seketika (Pengguna tidak perlu menunggu respons server)
         setDraftToast(`Perubahan data & harga "${cleanName}" berhasil disimpan!`);
         setTimeout(() => setDraftToast(null), 3500);
@@ -682,6 +713,15 @@ const StockManagement: React.FC = () => {
           updatedAt: new Date().toISOString(),
         });
         setVisionProfiles(savedProfiles);
+      }
+      if (expiryDate.trim()) {
+        const nextDate = expiryDate.trim();
+        setExpiryMap(prev => ({ ...prev, [finalId]: nextDate }));
+        fetch('/api/saas/products/expiry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-DEMO-123' },
+          body: JSON.stringify({ updates: { [finalId]: nextDate } })
+        }).catch(() => {});
       }
       
       setDraftToast(`"${cleanName}" (${totalQty} ${unit}${boxQty ? ` / ${boxQty} Dus` : ''}) ditambahkan ke Draf. Belum tampil di Kasir POS sebelum diposting.`);
@@ -1049,6 +1089,7 @@ const StockManagement: React.FC = () => {
     setWholesalePrice(p.wholesalePrice !== undefined && p.wholesalePrice !== null && Number(p.wholesalePrice) > 0 ? p.wholesalePrice : '');
     setMinWholesaleQty(p.minWholesaleQty ? p.minWholesaleQty : '');
     setMinStock(p.minStock || 0);
+    setExpiryDate(expiryMap[p.id] || '');
     setImage(p.image || '');
     const draftVisionSigs: number[][] = Array.isArray(p.visionSignatures) ? p.visionSignatures : [];
     const existingVision = visionProfiles.find(
@@ -1060,6 +1101,7 @@ const StockManagement: React.FC = () => {
       setImageInputMode('vision_record');
     } else {
       setPendingVisionSignatures([]);
+    setExpiryDate('');
       setImageInputMode('standard');
     }
     if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
@@ -1297,6 +1339,69 @@ const StockManagement: React.FC = () => {
     }).length;
   }, [products, visionProfiles]);
 
+  const getExpiryDaysLeft = (productId: string): number | null => {
+    const raw = expiryMap[productId];
+    if (!raw) return null;
+    const target = new Date(`${raw}T23:59:59`).getTime();
+    if (Number.isNaN(target)) return null;
+    return Math.ceil((target - Date.now()) / (1000 * 60 * 60 * 24));
+  };
+
+  const expiringSoonCount = useMemo(() => {
+    return products.filter(p => {
+      if (p.isActive === false) return false;
+      const days = getExpiryDaysLeft(p.id);
+      return days !== null && days <= 30;
+    }).length;
+  }, [products, expiryMap]);
+
+  const handleBulkMoveCategory = async () => {
+    if (bulkSelectedIds.length === 0 || !bulkTargetCategory.trim() || isBulkActionRunning) return;
+    setIsBulkActionRunning(true);
+    try {
+      const res = await fetch('/api/saas/products/bulk-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-DEMO-123' },
+        body: JSON.stringify({ action: 'move_category', productIds: bulkSelectedIds, categoryName: bulkTargetCategory.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Gagal memindahkan kategori.');
+      await fetchProducts();
+      setDraftToast(`${data.updatedCount || bulkSelectedIds.length} produk dipindahkan ke kategori "${data.categoryName}".`);
+      setTimeout(() => setDraftToast(null), 3500);
+      setBulkSelectedIds([]);
+      setBulkTargetCategory('');
+    } catch (err: any) {
+      alert(err?.message || 'Gagal memindahkan kategori massal.');
+    } finally {
+      setIsBulkActionRunning(false);
+    }
+  };
+
+  const handleBulkToggleActive = async (targetActive: boolean) => {
+    if (bulkSelectedIds.length === 0 || isBulkActionRunning) return;
+    const ok = window.confirm(`${targetActive ? 'Aktifkan kembali' : 'Nonaktifkan'} ${bulkSelectedIds.length} produk terpilih?`);
+    if (!ok) return;
+    setIsBulkActionRunning(true);
+    try {
+      const res = await fetch('/api/saas/products/bulk-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-DEMO-123' },
+        body: JSON.stringify({ action: 'set_active', productIds: bulkSelectedIds, isActive: targetActive })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Gagal mengubah status produk.');
+      await fetchProducts();
+      setDraftToast(`${data.updatedCount || bulkSelectedIds.length} produk berhasil ${targetActive ? 'diaktifkan' : 'dinonaktifkan'}.`);
+      setTimeout(() => setDraftToast(null), 3500);
+      setBulkSelectedIds([]);
+    } catch (err: any) {
+      alert(err?.message || 'Gagal mengubah status produk massal.');
+    } finally {
+      setIsBulkActionRunning(false);
+    }
+  };
+
   const bundledProductIds = useMemo(() => {
     const set = new Set<string>();
     for (const b of bundles) {
@@ -1357,6 +1462,10 @@ const StockManagement: React.FC = () => {
     if (stockFilter === 'VISION') {
       const vp = findVisionProfile(p);
       if (!vp || vp.signatures.length === 0) return false;
+    }
+    if (stockFilter === 'EXPIRING') {
+      const days = getExpiryDaysLeft(p.id);
+      if (days === null || days > 30) return false;
     }
 
     // Search query
@@ -1496,12 +1605,40 @@ const StockManagement: React.FC = () => {
           <button
             type="button"
             className="bo-btn bo-btn-secondary"
+            onClick={() => setIsOpnameOpen(true)}
+            title="Stok Opname cepat: cek fisik vs sistem & catat selisih mutasi"
+            style={{
+              height: '34px', padding: '0 11px', fontSize: '12px', borderRadius: '9px',
+              backgroundColor: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8',
+              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px'
+            }}
+          >
+            <ClipboardCheck size={14} /> <span>Opname</span>
+          </button>
+
+          <button
+            type="button"
+            className="bo-btn bo-btn-secondary"
+            onClick={() => { setShelfLabelInitIds(undefined); setIsShelfLabelOpen(true); }}
+            title="Cetak label harga rak (shelf tag) massal pada kertas A4"
+            style={{
+              height: '34px', padding: '0 11px', fontSize: '12px', borderRadius: '9px',
+              backgroundColor: '#fffbeb', borderColor: '#fde68a', color: '#b45309',
+              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px'
+            }}
+          >
+            <Tag size={14} /> <span>Label Rak</span>
+          </button>
+
+          <button
+            type="button"
+            className="bo-btn bo-btn-secondary"
             onClick={() => setIsBulkPriceOpen(true)}
             title="Naikkan atau turunkan harga banyak produk sekaligus per kategori atau pilihan"
             style={{
-              height: '34px', padding: '0 12px', fontSize: '12px', borderRadius: '9px',
+              height: '34px', padding: '0 11px', fontSize: '12px', borderRadius: '9px',
               backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', color: '#047857',
-              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px'
+              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px'
             }}
           >
             <TrendingUp size={14} /> <span>Ubah Harga Massal</span>
@@ -1726,6 +1863,20 @@ const StockManagement: React.FC = () => {
               >
                 🤖 Visual AI {visionTrainedCount > 0 && `(${visionTrainedCount})`}
               </button>
+              <button
+                type="button"
+                onClick={() => setStockFilter('EXPIRING')}
+                title="Produk yang sudah kadaluarsa atau akan kadaluarsa dalam 30 hari"
+                style={{
+                  padding: '3px 9px', fontSize: '11px', fontWeight: 700, borderRadius: '6px', border: 'none', cursor: 'pointer',
+                  background: stockFilter === 'EXPIRING' ? '#ffffff' : 'transparent',
+                  color: stockFilter === 'EXPIRING' ? '#dc2626' : '#64748b',
+                  boxShadow: stockFilter === 'EXPIRING' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  transition: 'all 0.15s'
+                }}
+              >
+                ⏰ Exp {expiringSoonCount > 0 && `(${expiringSoonCount})`}
+              </button>
             </div>
 
             {/* Switch: tampilkan produk nonaktif */}
@@ -1851,6 +2002,64 @@ const StockManagement: React.FC = () => {
               flexDirection: 'column'
             }}
           >
+            {/* Bulk Action Bar saat ada produk dicentang */}
+            {bulkSelectedIds.length > 0 && (
+              <div style={{
+                padding: '9px 16px', background: '#0f172a', color: '#ffffff',
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap'
+              }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ background: '#2563eb', padding: '2px 9px', borderRadius: '999px', fontSize: '11.5px' }}>
+                    {bulkSelectedIds.length} produk dipilih
+                  </span>
+                  <span style={{ color: '#94a3b8', fontWeight: 600, fontSize: '11.5px' }}>Aksi Massal:</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+                  <select
+                    value={bulkTargetCategory}
+                    onChange={(e) => setBulkTargetCategory(e.target.value)}
+                    style={{ padding: '5px 9px', borderRadius: '7px', border: '1px solid #334155', background: '#1e293b', color: '#ffffff', fontSize: '12px', fontWeight: 700 }}
+                  >
+                    <option value="">Pindah ke kategori...</option>
+                    {displayCategories.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!bulkTargetCategory || isBulkActionRunning}
+                    onClick={handleBulkMoveCategory}
+                    style={{
+                      padding: '5px 11px', borderRadius: '7px', border: 'none',
+                      background: bulkTargetCategory ? '#16a34a' : '#475569', color: '#ffffff',
+                      fontSize: '11.5px', fontWeight: 800, cursor: bulkTargetCategory ? 'pointer' : 'not-allowed'
+                    }}
+                  >
+                    Pindahkan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShelfLabelInitIds(bulkSelectedIds); setIsShelfLabelOpen(true); }}
+                    style={{ padding: '5px 11px', borderRadius: '7px', border: 'none', background: '#d97706', color: '#ffffff', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    Cetak Label Rak
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBulkActionRunning}
+                    onClick={() => handleBulkToggleActive(showInactive)}
+                    style={{ padding: '5px 11px', borderRadius: '7px', border: 'none', background: showInactive ? '#0284c7' : '#dc2626', color: '#ffffff', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    {showInactive ? 'Aktifkan' : 'Nonaktifkan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkSelectedIds([])}
+                    style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #475569', background: 'transparent', color: '#cbd5e1', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
             <div style={{ flex: 1, overflow: 'auto' }} onScroll={handleListScroll}>
               <table
                 style={{
@@ -1954,9 +2163,22 @@ const StockManagement: React.FC = () => {
                           onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
                           onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = idx % 2 === 1 ? '#fafbfc' : '#ffffff')}
                         >
-                          {/* 1. NAMA PRODUK & SPESIFIKASI (Thumbnail + Vision AI + Bundle + SKU/Barcode) */}
+                          {/* 1. NAMA PRODUK & SPESIFIKASI (Checkbox Massal + Thumbnail + Vision AI + Bundle + Expiry + SKU/Barcode) */}
                           <td style={{ padding: '10px 14px', verticalAlign: 'middle' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                              {!(p as any).isPending && (
+                                <input
+                                  type="checkbox"
+                                  checked={bulkSelectedIds.includes(p.id)}
+                                  onChange={() => {
+                                    setBulkSelectedIds(prev =>
+                                      prev.includes(p.id) ? prev.filter(id => id !== p.id) : [...prev, p.id]
+                                    );
+                                  }}
+                                  title="Pilih untuk aksi massal (pindah kategori / label rak / nonaktifkan)"
+                                  style={{ cursor: 'pointer', flexShrink: 0 }}
+                                />
+                              )}
                               {/* Mini Thumbnail */}
                               <div
                                 onClick={() => { if (!(p as any).isPending) setQuickVisionProduct(p); }}
@@ -2007,6 +2229,27 @@ const StockManagement: React.FC = () => {
                                     🎁 Bundle
                                   </span>
                                 )}
+                                {(() => {
+                                  const expDays = getExpiryDaysLeft(p.id);
+                                  const expRaw = expiryMap[p.id];
+                                  if (!expRaw || expDays === null) return null;
+                                  const isExp = expDays <= 0;
+                                  const isSoon = expDays > 0 && expDays <= 30;
+                                  return (
+                                    <span
+                                      title={`Tanggal kadaluarsa: ${expRaw}`}
+                                      style={{
+                                        fontSize: '9.5px', fontWeight: 800,
+                                        backgroundColor: isExp ? '#fee2e2' : isSoon ? '#ffedd5' : '#f1f5f9',
+                                        color: isExp ? '#b91c1c' : isSoon ? '#c2410c' : '#475569',
+                                        border: `1px solid ${isExp ? '#fca5a5' : isSoon ? '#fdba74' : '#cbd5e1'}`,
+                                        padding: '1px 6px', borderRadius: '999px'
+                                      }}
+                                    >
+                                      {isExp ? '⏰ EXPIRED' : isSoon ? `⏰ Exp H-${expDays}` : `Exp ${expRaw}`}
+                                    </span>
+                                  );
+                                })()}
                                 {p.variants && p.variants.length > 0 && (
                                   <span
                                     style={{
@@ -3864,6 +4107,32 @@ const StockManagement: React.FC = () => {
                   </div>
                   <input type="number" step="any" inputMode="decimal" value={minStock} onChange={(e) => setMinStock(e.target.value === '' ? '' : Number(e.target.value))} className="ios-input-gray ios-input-small" style={{ width: '60px', textAlign: 'center' }} placeholder="0" />
                 </div>
+
+                {/* Tanggal Kadaluarsa (Opsional - FEFO) */}
+                <div className="ios-row-horiz">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        Tanggal Kadaluarsa (Opsional) <Calendar size={14} color="#dc2626" />
+                      </label>
+                      <div className="ios-sublabel">Otomatis muncul di filter "Exp" saat H-30 sebelum basi</div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <input
+                      type="date"
+                      value={expiryDate}
+                      onChange={(e) => setExpiryDate(e.target.value)}
+                      className="ios-input-gray ios-input-small"
+                      style={{ width: '138px', fontSize: '12px' }}
+                    />
+                    {expiryDate && (
+                      <button type="button" onClick={() => setExpiryDate('')} style={{ border: 'none', background: 'none', color: '#94a3b8', cursor: 'pointer' }} title="Hapus tanggal kadaluarsa">
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* OPSI KEMASAN MENENGAH / GROSIR KECIL (SAK / PACK / SLOP / LUSIN / RENCENG) */}
@@ -4903,10 +5172,34 @@ const StockManagement: React.FC = () => {
         products={products}
         categories={displayCategories}
         initialCategory={activeCategory === 'all' ? 'Semua' : activeCategory}
-        onSuccess={async (updatedCount) => {
+        onSuccess={async (updatedCount, updatedIds) => {
           await fetchProducts();
-          setDraftToast(`Berhasil memperbarui harga ${updatedCount} produk secara permanen!`);
-          setTimeout(() => setDraftToast(null), 4000);
+          setShelfLabelInitIds(updatedIds);
+          setDraftToast(`Berhasil memperbarui harga ${updatedCount} produk! Klik "Label Rak" bila ingin langsung cetak harga baru.`);
+          setTimeout(() => setDraftToast(null), 5000);
+        }}
+      />
+
+      <BulkShelfLabelModal
+        isOpen={isShelfLabelOpen}
+        onClose={() => setIsShelfLabelOpen(false)}
+        products={products}
+        categories={displayCategories}
+        storeName={appName || 'POS MART'}
+        initialCategory={activeCategory === 'all' ? 'Semua' : activeCategory}
+        initialSelectedIds={shelfLabelInitIds}
+      />
+
+      <StockOpnameModal
+        isOpen={isOpnameOpen}
+        onClose={() => setIsOpnameOpen(false)}
+        products={products}
+        categories={displayCategories}
+        initialCategory={activeCategory === 'all' ? 'Semua' : activeCategory}
+        onCompleted={async (adjustedCount, docNo) => {
+          await fetchProducts();
+          setDraftToast(`Stok Opname selesai (${docNo}): ${adjustedCount} produk telah disesuaikan.`);
+          setTimeout(() => setDraftToast(null), 4500);
         }}
       />
 

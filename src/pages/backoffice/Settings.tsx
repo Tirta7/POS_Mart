@@ -96,6 +96,48 @@ const Settings: React.FC = () => {
   const [activatingKey, setActivatingKey] = useState(false);
   const [keyMsg, setKeyMsg] = useState<{ text: string; isError: boolean } | null>(null);
 
+  // Cloud Vision AI (Gemini API Key) tersimpan aman di PostgreSQL
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [geminiStatus, setGeminiStatus] = useState<{ configured: boolean; source: string; maskedKey: string }>({
+    configured: false,
+    source: 'none',
+    maskedKey: '',
+  });
+  const [savingGeminiKey, setSavingGeminiKey] = useState(false);
+  const [geminiFeedback, setGeminiFeedback] = useState<string>('');
+
+  useEffect(() => {
+    fetch('/api/analytics/vision/config', { headers: { 'x-tenant-id': 'TID-DEMO-123' } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (d) setGeminiStatus({ configured: Boolean(d.configured), source: d.source || 'none', maskedKey: d.maskedKey || '' });
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveGeminiKey = async (clearKey: boolean = false) => {
+    if (savingGeminiKey) return;
+    setSavingGeminiKey(true);
+    setGeminiFeedback('');
+    try {
+      const res = await fetch('/api/analytics/vision/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-DEMO-123' },
+        body: JSON.stringify({ geminiApiKey: clearKey ? '' : geminiKeyInput.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan Gemini API Key');
+      setGeminiStatus({ configured: Boolean(data.configured), source: data.source || 'none', maskedKey: data.maskedKey || '' });
+      setGeminiKeyInput('');
+      setGeminiFeedback(clearKey ? 'API Key di database dihapus.' : 'Gemini API Key berhasil disimpan & langsung aktif untuk Cloud Vision AI!');
+      setTimeout(() => setGeminiFeedback(''), 4500);
+    } catch (err: any) {
+      setGeminiFeedback(err?.message || 'Gagal menyimpan API Key');
+    } finally {
+      setSavingGeminiKey(false);
+    }
+  };
+
   const fetchLicense = async (forceCheck = false) => {
     if (forceCheck) setRefreshingLicense(true);
     else setLicenseLoading(true);
@@ -367,6 +409,79 @@ const Settings: React.FC = () => {
                     </div>
                     <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px' }}>
                       Format yang didukung: JPG, PNG, SVG. Ukuran ideal 1:1.
+                    </p>
+                  </div>
+
+                  {/* Cloud Vision AI (Gemini API Key) */}
+                  <div
+                    className="bo-form-group"
+                    style={{
+                      marginTop: '8px', padding: '14px 16px', borderRadius: '12px',
+                      background: '#faf5ff', border: '1px solid #e9d5ff'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
+                      <label className="bo-label" style={{ margin: 0, color: '#6b21a8' }}>
+                        Cloud Vision AI (Gemini API Key)
+                      </label>
+                      <span style={{
+                        fontSize: '10.5px', fontWeight: 800, padding: '2px 8px', borderRadius: '999px',
+                        background: geminiStatus.configured ? '#dcfce7' : '#fee2e2',
+                        color: geminiStatus.configured ? '#15803d' : '#b91c1c'
+                      }}>
+                        {geminiStatus.configured
+                          ? `✓ Aktif (${geminiStatus.source === 'database' ? 'Database' : 'Server ENV'})`
+                          : 'Belum Diatur'}
+                      </span>
+                    </div>
+                    {geminiStatus.configured && geminiStatus.maskedKey && (
+                      <div style={{ fontSize: '11.5px', color: '#4c1d95', marginBottom: '8px', fontFamily: 'monospace' }}>
+                        Key tersimpan: <b>{geminiStatus.maskedKey}</b>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <input
+                        type="password"
+                        value={geminiKeyInput}
+                        onChange={(e) => setGeminiKeyInput(e.target.value)}
+                        placeholder="Tempel Gemini API Key (AQ... / AIza...)"
+                        className="bo-input"
+                        style={{ flex: 1, minWidth: '200px', background: '#ffffff' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={savingGeminiKey || !geminiKeyInput.trim()}
+                        onClick={() => handleSaveGeminiKey(false)}
+                        style={{
+                          padding: '8px 14px', borderRadius: '8px', border: 'none',
+                          background: geminiKeyInput.trim() ? '#7c3aed' : '#cbd5e1',
+                          color: '#ffffff', fontSize: '12px', fontWeight: 800,
+                          cursor: geminiKeyInput.trim() ? 'pointer' : 'not-allowed'
+                        }}
+                      >
+                        {savingGeminiKey ? 'Menyimpan...' : 'Simpan Key'}
+                      </button>
+                      {geminiStatus.source === 'database' && (
+                        <button
+                          type="button"
+                          disabled={savingGeminiKey}
+                          onClick={() => handleSaveGeminiKey(true)}
+                          style={{
+                            padding: '8px 12px', borderRadius: '8px', border: '1px solid #fecaca',
+                            background: '#ffffff', color: '#dc2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                          }}
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                    {geminiFeedback && (
+                      <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#15803d', marginTop: '6px' }}>
+                        {geminiFeedback}
+                      </div>
+                    )}
+                    <p style={{ fontSize: '0.73rem', color: '#6b7280', marginTop: '6px', marginBottom: 0 }}>
+                      Opsional: Mengaktifkan tombol <b>Scan Cloud Vision AI</b> di kamera kasir tanpa perlu edit <code>docker-compose.yml</code>. Ambil API key di Google AI Studio.
                     </p>
                   </div>
                 </div>
