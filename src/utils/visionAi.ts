@@ -350,7 +350,56 @@ function slicePearsonNormalized(a: number[], b: number[], start: number, end: nu
 }
 
 /**
- * Skor kemiripan multi-kanal ketat untuk vektor 128-dimensi (kompatibel penuh dengan sampel lama):
+ * Membalik secara horizontal potongan Spatial 3x3 RGB (36..62) dan Mini-HOG 4x4x4 (63..126)
+ * agar produk yang direkam dari kamera depan laptop (mirrored) tetap cocok saat dipindai
+ * memakai kamera belakang HP iOS / Android / Tablet (non-mirrored), maupun sebaliknya.
+ */
+function mirrorVisualVectorHorizontal(vec: number[]): number[] {
+  if (vec.length < 127) return vec;
+  const out = [...vec];
+  // Mirror 3x3 RGB grid (kolom 0 <-> 2)
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 3; col++) {
+      const mCol = 2 - col;
+      const srcBase = 36 + (row * 3 + mCol) * 3;
+      const dstBase = 36 + (row * 3 + col) * 3;
+      out[dstBase] = vec[srcBase];
+      out[dstBase + 1] = vec[srcBase + 1];
+      out[dstBase + 2] = vec[srcBase + 2];
+    }
+  }
+  // Mirror 4x4 HOG grid (kolom 0<->3, 1<->2; orientasi diagonal 1<->3)
+  for (let by = 0; by < 4; by++) {
+    for (let bx = 0; bx < 4; bx++) {
+      const mBx = 3 - bx;
+      const srcBase = 63 + (by * 4 + mBx) * 4;
+      const dstBase = 63 + (by * 4 + bx) * 4;
+      out[dstBase] = vec[srcBase];
+      out[dstBase + 1] = vec[srcBase + 3];
+      out[dstBase + 2] = vec[srcBase + 2];
+      out[dstBase + 3] = vec[srcBase + 1];
+    }
+  }
+  return out;
+}
+
+function evalStrictChannelSimilarity(frameVec: number[], sampleVec: number[]): number {
+  const hsvSim = sliceCosine(frameVec, sampleVec, 0, 36);
+  const rgbCorr = slicePearsonNormalized(frameVec, sampleVec, 36, 63);
+  const hogCorr = slicePearsonNormalized(frameVec, sampleVec, 63, 127);
+  const fullCos = cosineSimilarity(frameVec, sampleVec);
+
+  let combined = hsvSim * 0.36 + rgbCorr * 0.27 + hogCorr * 0.25 + fullCos * 0.12;
+
+  // Penalti ketat jika warna, tata letak warna, atau struktur tepi tidak cocok (mencegah deteksi tembok/latar acak)
+  if (hsvSim < 0.62 || rgbCorr < 0.44 || hogCorr < 0.34) {
+    combined *= 0.68;
+  }
+  return Math.max(0, Math.min(1, combined));
+}
+
+/**
+ * Skor kemiripan multi-kanal ketat untuk vektor 128-dimensi (kompatibel penuh dengan sampel lama + lintas kamera HP/Laptop):
  * - 0..35  : HSV Color Histogram
  * - 36..62 : Spatial 3x3 Mean RGB (mean-centered Pearson)
  * - 63..126: Mini-HOG 4x4x4 Edges (mean-centered Pearson)
@@ -359,18 +408,9 @@ function strictVisualSimilarity(frameVec: number[], sampleVec: number[]): number
   if (frameVec.length < 127 || sampleVec.length < 127) {
     return cosineSimilarity(frameVec, sampleVec);
   }
-  const hsvSim = sliceCosine(frameVec, sampleVec, 0, 36);
-  const rgbCorr = slicePearsonNormalized(frameVec, sampleVec, 36, 63);
-  const hogCorr = slicePearsonNormalized(frameVec, sampleVec, 63, 127);
-  const fullCos = cosineSimilarity(frameVec, sampleVec);
-
-  let combined = hsvSim * 0.34 + rgbCorr * 0.28 + hogCorr * 0.26 + fullCos * 0.12;
-
-  // Penalti ketat jika warna, tata letak warna, atau struktur tepi tidak cocok (mencegah deteksi tembok/latar acak)
-  if (hsvSim < 0.72 || rgbCorr < 0.55 || hogCorr < 0.45) {
-    combined *= 0.65;
-  }
-  return Math.max(0, Math.min(1, combined));
+  const direct = evalStrictChannelSimilarity(frameVec, sampleVec);
+  const mirrored = evalStrictChannelSimilarity(mirrorVisualVectorHorizontal(frameVec), sampleVec);
+  return Math.max(direct, mirrored);
 }
 
 /**

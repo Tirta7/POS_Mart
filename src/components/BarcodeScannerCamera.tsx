@@ -61,6 +61,7 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
 
   // Barcode refs
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const barcodeStopPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const lastScanRef = useRef<{ text: string; time: number }>({ text: '', time: 0 });
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onScanRef = useRef(onScan);
@@ -206,19 +207,23 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
       isMounted = false;
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       if (scannerRef.current) {
+        const inst = scannerRef.current;
+        scannerRef.current = null;
         try {
-          const state = scannerRef.current.getState();
+          const state = inst.getState();
           if (state === 2 || state === 3) {
-            scannerRef.current.stop().then(() => {
-              scannerRef.current?.clear();
-            }).catch(() => {});
+            barcodeStopPromiseRef.current = inst
+              .stop()
+              .then(() => { try { inst.clear(); } catch {} })
+              .catch(() => { try { inst.clear(); } catch {} });
           } else {
-            scannerRef.current.clear();
+            inst.clear();
+            barcodeStopPromiseRef.current = Promise.resolve();
           }
         } catch {
-          try { scannerRef.current.clear(); } catch {}
+          try { inst.clear(); } catch {}
+          barcodeStopPromiseRef.current = Promise.resolve();
         }
-        scannerRef.current = null;
       }
     };
   }, [scanMode]);
@@ -234,18 +239,44 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
 
     const bootTimer = setTimeout(async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false,
-        });
+        // Tunggu html5-qrcode benar-benar melepas kamera fisik (penting di iOS & Android!)
+        await barcodeStopPromiseRef.current.catch(() => {});
+        await new Promise((r) => setTimeout(r, 250));
+        if (!active) return;
+
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false,
+          });
+        } catch {
+          // Fallback untuk beberapa tablet/HP jika constraint resolusi atau facingMode ditolak
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
         if (!active) {
           stream.getTracks().forEach(t => t.stop());
           return;
         }
         visionStreamRef.current = stream;
         if (visionVideoRef.current) {
-          visionVideoRef.current.srcObject = stream;
-          await visionVideoRef.current.play();
+          const vidEl = visionVideoRef.current;
+          vidEl.setAttribute('playsinline', 'true');
+          vidEl.setAttribute('webkit-playsinline', 'true');
+          vidEl.muted = true;
+          vidEl.srcObject = stream;
+          // Tunggu metadata video siap di iOS Safari agar videoWidth > 0 sebelum ekstraksi fitur
+          if (vidEl.readyState < 2) {
+            await new Promise<void>((resolve) => {
+              const onMeta = () => {
+                vidEl.removeEventListener('loadedmetadata', onMeta);
+                resolve();
+              };
+              vidEl.addEventListener('loadedmetadata', onMeta);
+              setTimeout(resolve, 1200);
+            });
+          }
+          await vidEl.play().catch(() => {});
           if (!active) return;
           setError('');
           // Beri jeda 1.2 detik saat kamera baru terbuka agar tidak langsung salah scan
@@ -583,6 +614,7 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
               <div style={{ position: 'relative', borderRadius: '14px', overflow: 'hidden', border: '1px solid rgba(168,85,247,0.4)', background: '#05070d', aspectRatio: '4 / 3' }}>
                 <video
                   ref={visionVideoRef}
+                  autoPlay
                   playsInline
                   muted
                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
@@ -602,12 +634,12 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                       display: 'flex', justifyContent: 'space-between', alignItems: 'center'
                     }}>
                       <span style={{
-                        background: topPct >= 80 ? '#16a34a' : topPct >= 65 ? '#d97706' : '#7c3aed',
+                        background: topPct >= 80 ? '#16a34a' : topPct >= 60 ? '#d97706' : '#7c3aed',
                         color: '#ffffff', fontSize: '10.5px', fontWeight: 800,
                         padding: '2px 8px', borderRadius: '6px',
                         maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
                       }}>
-                        {topMatch && topPct >= 65
+                        {topMatch && topPct >= 55
                           ? `${topMatch.productName} • ${topPct}%`
                           : 'AI VISION SCANNING...'}
                       </span>
@@ -753,14 +785,14 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {visionMatches.filter(m => m.score >= 0.55).length === 0 ? (
+                  {visionMatches.filter(m => m.score >= 0.48).length === 0 ? (
                     <div style={{
                       background: '#1c1f26', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px',
                       padding: '10px 12px', fontSize: '11.5px', color: '#94a3b8', textAlign: 'center'
                     }}>
                       Arahkan &amp; tahan produk diam di dalam kotak bidik untuk mendeteksi...
                     </div>
-                  ) : visionMatches.filter(m => m.score >= 0.55).map((m, idx) => {
+                  ) : visionMatches.filter(m => m.score >= 0.48).map((m, idx) => {
                     const prod = products.find(p => p.id === m.productId);
                     const pct = Math.round(m.score * 100);
                     return (
