@@ -129,49 +129,57 @@ function App() {
     if (!currentUser) return;
     
     const socket = getSocket();
+    const debounceTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+    const scheduleRefresh = (key: string, fn: () => void, delayMs: number = 600) => {
+      if (debounceTimers[key]) clearTimeout(debounceTimers[key]);
+      debounceTimers[key] = setTimeout(() => {
+        delete debounceTimers[key];
+        fn();
+      }, delayMs);
+    };
     
     const handleDataUpdated = (entity: string) => {
-      // Refresh secara efisien hanya data yang berubah untuk menghemat limit database!
+      // Debounce 600ms per entitas agar bulk posting 50+ item draf tidak memicu 50x fetchProducts() beruntun!
       if (!entity || entity === 'products' || entity === 'transactions' || entity === 'stock-transactions' || entity === 'sales') {
-        fetchProducts();
+        scheduleRefresh('products', fetchProducts, 600);
       }
       if (!entity || entity === 'categories') {
-        fetchCategories();
+        scheduleRefresh('categories', fetchCategories, 600);
       }
       if (!entity || entity === 'transactions' || entity === 'stock-transactions' || entity === 'sales') {
-        fetchTransactions();
+        scheduleRefresh('transactions', fetchTransactions, 600);
       }
       if (!entity || entity === 'sales' || entity === 'transactions') {
-        fetchSales();
+        scheduleRefresh('sales', fetchSales, 600);
       }
       if (!entity || entity === 'customers' || entity === 'sales' || entity === 'transactions') {
-        fetchCustomers();
+        scheduleRefresh('customers', fetchCustomers, 600);
       }
       if (!entity || entity === 'suppliers') {
-        fetchSuppliers();
+        scheduleRefresh('suppliers', fetchSuppliers, 600);
       }
       if (!entity || entity === 'settings') {
-        fetchSettings();
+        scheduleRefresh('settings', fetchSettings, 600);
       }
       if (!entity || entity === 'users') {
-        fetchEmployees();
+        scheduleRefresh('employees', fetchEmployees, 600);
       }
     };
 
     const handleSaleCompleted = () => {
-      fetchTransactions();
-      fetchProducts();
-      fetchSales();
-      fetchCustomers();
+      scheduleRefresh('transactions', fetchTransactions, 350);
+      scheduleRefresh('products', fetchProducts, 350);
+      scheduleRefresh('sales', fetchSales, 350);
+      scheduleRefresh('customers', fetchCustomers, 350);
     };
 
     const handleStockMutation = () => {
-      fetchTransactions();
-      fetchProducts();
+      scheduleRefresh('transactions', fetchTransactions, 500);
+      scheduleRefresh('products', fetchProducts, 500);
     };
 
     const handleCustomerOrdersUpdated = () => {
-      fetchCustomers();
+      scheduleRefresh('customers', fetchCustomers, 400);
     };
 
     const handleGrDrafts = (draftsArr: any) => {
@@ -190,6 +198,7 @@ function App() {
     socket.on('draft_updated_posHold', handlePosHold);
 
     return () => {
+      Object.values(debounceTimers).forEach((t) => clearTimeout(t));
       socket.off('data_updated', handleDataUpdated);
       socket.off('sale_completed', handleSaleCompleted);
       socket.off('stock_mutation_updated', handleStockMutation);
