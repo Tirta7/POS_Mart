@@ -790,11 +790,18 @@ const StockManagement: React.FC = () => {
       }
       return null;
     };
-    // Proses seluruh item secara paralel (jauh lebih cepat daripada loop serial satu-per-satu)
-    await Promise.all(items.map(async (item) => {
-      // Item draf lama (sebelum fitur ini) sudah pernah masuk stok -> jangan ditambah dua kali
-      if (!item.pending) return;
-      const live = useInventoryStore.getState().products;
+    // Proses per batch (4 item per batch) + silent store write agar posting puluhan/ratusan draf tidak bikin browser freeze atau DB tersedak
+    const pendingItems = items.filter((item) => Boolean(item.pending));
+    const BATCH_SIZE = 4;
+    const live = useInventoryStore.getState().products;
+    let processedCount = 0;
+
+    for (let start = 0; start < pendingItems.length; start += BATCH_SIZE) {
+      const chunk = pendingItems.slice(start, start + BATCH_SIZE);
+      if (pendingItems.length > BATCH_SIZE) {
+        setDraftToast(`Memposting draf: ${Math.min(start + chunk.length, pendingItems.length)} / ${pendingItems.length} item...`);
+      }
+      await Promise.all(chunk.map(async (item) => {
       const existing = live.find(p => 
         p.id === item.id || 
         p.barcode === item.id || 
@@ -860,7 +867,7 @@ const StockManagement: React.FC = () => {
         // Mencegah Race Condition: Jangan update stok di sini! Biarkan Mutasi (recordStockMutation) 
         // yang melakukan INCREMENT secara atomic di sisi database.
         const { stock, variants: _v, ...payload } = { ...existing, purchasePrice: newPurchasePrice };
-        await updateProduct(existing.id, { ...payload, variants: variantsPayload } as any);
+        await updateProduct(existing.id, { ...payload, variants: variantsPayload } as any, { silent: true });
 
         if (resolved.length > 0) {
           resolved.forEach(r => mutationLines.push({ productId: existing.id, variantId: r.id, variantName: r.name, qty: r.qty, purchasePrice: buyPrice, name: item.name, unit: item.unit }));
@@ -911,7 +918,7 @@ const StockManagement: React.FC = () => {
             sellingPrice: Number(dv.sellingPrice) > 0 ? Number(dv.sellingPrice) : undefined,
             wholesalePrice: Number(dv.wholesalePrice) > 0 ? Number(dv.wholesalePrice) : undefined,
           })),
-        });
+        }, { silent: true });
         if (draftVariants.length > 0) {
           draftVariants.forEach(dv => mutationLines.push({ productId: createdProd.id, variantId: dv.id, variantName: dv.name, qty: Number(dv.qty) || 0, purchasePrice: buyPrice, name: item.name, unit: item.unit }));
         } else {
@@ -928,7 +935,13 @@ const StockManagement: React.FC = () => {
           });
         }
       }
-    }));
+      }));
+      processedCount += chunk.length;
+      if (processedCount < pendingItems.length) {
+        // Beri jeda 1 tick ke event loop browser agar UI tetap responsif dan tidak macet
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+    }
     // Sinkronkan seluruh profil Visual AI dari draf yang diposting ke ID produk permanen di PostgreSQL
     if (visionProfilesToPersist.length > 0) {
       const updatedProfiles = await upsertManyVisionProfiles(visionProfilesToPersist);
@@ -936,6 +949,10 @@ const StockManagement: React.FC = () => {
     }
     // Mutasi stok: Barang Masuk (IN) per dokumen GR
     await recordStockMutation('IN', docNo, mutationLines, 'Penerimaan Barang (GR)');
+    // Refresh katalog 1 kali di akhir setelah seluruh batch selesai (menggantikan 50+ re-render berulang)
+    await useInventoryStore.getState().fetchProducts();
+    setDraftToast(`Berhasil memposting ${pendingItems.length} item ke stok!`);
+    setTimeout(() => setDraftToast(null), 3500);
   };
 
   const writePostedLog = (ref: string, items: any[]) => {

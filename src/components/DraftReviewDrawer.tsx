@@ -348,6 +348,7 @@ const DraftReviewDrawer: React.FC<Props> = ({
                         {item.image ? (
                           <img
                             src={item.image} alt={item.name}
+                            loading="lazy" decoding="async"
                             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                             onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
                           />
@@ -747,6 +748,7 @@ const DraftReviewDrawer: React.FC<Props> = ({
                                 <img
                                   src={form.image}
                                   alt="Preview"
+                                  loading="lazy" decoding="async"
                                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                                   onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
                                 />

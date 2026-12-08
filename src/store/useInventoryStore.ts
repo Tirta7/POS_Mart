@@ -11,10 +11,10 @@ interface InventoryState {
   fetchCategories: () => Promise<void>;
   transactions: StockTransaction[];
   categories: string[];
-  addProduct: (product: Product) => Promise<Product>;
+  addProduct: (product: Product, options?: { silent?: boolean }) => Promise<Product>;
   deleteProduct: (id: string) => Promise<DeleteProductResult>;
   setProductActive: (id: string, active: boolean) => Promise<boolean>;
-  updateProduct: (oldId: string, product: Product) => Promise<Product | void>;
+  updateProduct: (oldId: string, product: Product, options?: { silent?: boolean }) => Promise<Product | void>;
   updateProductStock: (productId: string, qty: number) => void;
   reserveStock: (productId: string, qty: number, variantId?: string) => void;
   releaseReservedStock: (productId: string, qty: number, variantId?: string) => void;
@@ -175,7 +175,7 @@ export const useInventoryStore = create<InventoryState>()(
       transactions: [],
       categories: ['Sembako', 'Combo', 'Rokok', 'Minuman'],
       
-      addProduct: async (product) => {
+      addProduct: async (product, options) => {
         try {
           const res = await fetch('/api/saas/products', {
             method: 'POST',
@@ -185,7 +185,9 @@ export const useInventoryStore = create<InventoryState>()(
           if (res.ok) {
             const data = await res.json();
             const newProd = mapProduct(data);
-            set((state) => ({ products: [...state.products, newProd] }));
+            if (!options?.silent) {
+              set((state) => ({ products: [...state.products, newProd] }));
+            }
             return newProd;
           }
         } catch(err) {
@@ -234,7 +236,7 @@ export const useInventoryStore = create<InventoryState>()(
         return false;
       },
       
-      updateProduct: async (oldId, product) => {
+      updateProduct: async (oldId, product, options) => {
         try {
           const res = await fetch(`/api/saas/products/${oldId}`, {
             method: 'PUT',
@@ -244,7 +246,9 @@ export const useInventoryStore = create<InventoryState>()(
           if (res.ok) {
             const data = await res.json();
             const updated = mapProduct(data);
-            set((state) => ({ products: state.products.map(p => p.id === oldId ? updated : p) }));
+            if (!options?.silent) {
+              set((state) => ({ products: state.products.map(p => p.id === oldId ? updated : p) }));
+            }
             return updated;
           } else {
             const err = await res.json().catch(() => ({ error: 'Gagal memperbarui produk di server' }));
