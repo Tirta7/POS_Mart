@@ -608,6 +608,99 @@ const handleUpdateProduct = async (req, res) => {
   }
 };
 
+// ==========================================
+// ENDPOINT UBAH HARGA MASSAL (ATOMIC TRANSACTIONAL)
+// Hanya memperbarui kolom harga produk & varian tanpa menyentuh stok, foto, atau barcode.
+// ==========================================
+app.post('/api/saas/products/bulk-price', async (req, res) => {
+  try {
+    const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'Daftar perubahan harga kosong.' });
+    }
+
+    const toNonNeg = (v) => {
+      if (v === undefined || v === null || v === '') return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined;
+    };
+
+    // Validasi awal & filter ID milik tenant aktif
+    const ids = updates.map(u => String(u?.id || '').trim()).filter(Boolean);
+    const existingRows = await prisma.product.findMany({
+      where: { id: { in: ids }, tenant_id: req.tenantId },
+      select: { id: true }
+    });
+    const validIdSet = new Set(existingRows.map(r => r.id));
+
+    const ops = [];
+    const updatedIds = [];
+
+    for (const item of updates) {
+      const pid = String(item?.id || '').trim();
+      if (!pid || !validIdSet.has(pid)) continue;
+
+      const data = {};
+      const sp = toNonNeg(item.sellingPrice);
+      if (sp !== undefined) data.selling_price = sp;
+      const wp = toNonNeg(item.wholesalePrice);
+      if (wp !== undefined) data.wholesale_price = wp;
+      const bp = toNonNeg(item.boxPrice);
+      if (bp !== undefined) data.box_price = bp;
+      const mp = toNonNeg(item.midPrice);
+      if (mp !== undefined) data.mid_price = mp;
+      const pp = toNonNeg(item.purchasePrice);
+      if (pp !== undefined) data.purchase_price = pp;
+      const bpp = toNonNeg(item.boxPurchasePrice);
+      if (bpp !== undefined) data.box_purchase_price = bpp;
+
+      if (Object.keys(data).length > 0) {
+        ops.push(prisma.product.update({ where: { id: pid }, data }));
+        updatedIds.push(pid);
+      }
+
+      if (Array.isArray(item.variants) && item.variants.length > 0) {
+        for (const v of item.variants) {
+          const vid = String(v?.id || '').trim();
+          if (!vid) continue;
+          const vData = {};
+          const vsp = toNonNeg(v.sellingPrice);
+          if (vsp !== undefined) vData.selling_price = vsp;
+          const vwp = toNonNeg(v.wholesalePrice);
+          if (vwp !== undefined) vData.wholesale_price = vwp;
+          const vpp = toNonNeg(v.purchasePrice);
+          if (vpp !== undefined) vData.purchase_price = vpp;
+          if (Object.keys(vData).length > 0) {
+            ops.push(prisma.productVariant.update({ where: { id: vid }, data: vData }));
+          }
+        }
+      }
+    }
+
+    if (ops.length === 0) {
+      return res.status(400).json({ error: 'Tidak ada perubahan harga valid yang bisa disimpan.' });
+    }
+
+    // Eksekusi atomik per chunk 50 operasi agar aman untuk ratusan produk sekaligus
+    const CHUNK = 50;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      await prisma.$transaction(ops.slice(i, i + CHUNK));
+    }
+
+    invalidateProductsCache(req.tenantId);
+    notifyTenant(req.tenantId, 'products');
+
+    res.json({
+      success: true,
+      updatedCount: updatedIds.length,
+      updatedIds,
+    });
+  } catch (err) {
+    console.error('Error bulk updating prices:', err);
+    res.status(500).json({ error: err.message || 'Gagal menyimpan perubahan harga massal' });
+  }
+});
+
 app.put('/api/saas/products/:id', handleUpdateProduct);
 app.patch('/api/saas/products/:id', handleUpdateProduct);
 

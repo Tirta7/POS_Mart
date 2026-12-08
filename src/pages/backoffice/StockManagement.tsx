@@ -4,6 +4,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useDraftStore } from '../../store/useDraftStore';
 import { BundleManagerModal } from '../../components/BundleManagerModal';
 import { VisionCaptureModal } from '../../components/VisionCaptureModal';
+import { BulkPriceUpdateModal } from '../../components/BulkPriceUpdateModal';
 import {
   loadLocalBundles,
   fetchBundlesFromServer,
@@ -57,6 +58,7 @@ const StockManagement: React.FC = () => {
   const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT' | 'VISION'>('ALL');
   const [bundles, setBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
   const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
+  const [isBulkPriceOpen, setIsBulkPriceOpen] = useState(false);
   const [visionProfiles, setVisionProfiles] = useState<VisionProductProfile[]>(() => loadLocalVisionProfiles());
   const [imageInputMode, setImageInputMode] = useState<'standard' | 'vision_record'>('standard');
   const [pendingVisionSignatures, setPendingVisionSignatures] = useState<number[][]>([]);
@@ -1489,6 +1491,20 @@ const StockManagement: React.FC = () => {
             }}
           >
             <Package size={14} /> <span>Paket Bundle ({bundles.filter(b => b.isActive).length})</span>
+          </button>
+
+          <button
+            type="button"
+            className="bo-btn bo-btn-secondary"
+            onClick={() => setIsBulkPriceOpen(true)}
+            title="Naikkan atau turunkan harga banyak produk sekaligus per kategori atau pilihan"
+            style={{
+              height: '34px', padding: '0 12px', fontSize: '12px', borderRadius: '9px',
+              backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', color: '#047857',
+              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px'
+            }}
+          >
+            <TrendingUp size={14} /> <span>Ubah Harga Massal</span>
           </button>
 
           <button
@@ -4879,6 +4895,19 @@ const StockManagement: React.FC = () => {
         products={products}
         bundles={bundles}
         onBundlesChanged={setBundles}
+      />
+
+      <BulkPriceUpdateModal
+        isOpen={isBulkPriceOpen}
+        onClose={() => setIsBulkPriceOpen(false)}
+        products={products}
+        categories={displayCategories}
+        initialCategory={activeCategory === 'all' ? 'Semua' : activeCategory}
+        onSuccess={async (updatedCount) => {
+          await fetchProducts();
+          setDraftToast(`Berhasil memperbarui harga ${updatedCount} produk secara permanen!`);
+          setTimeout(() => setDraftToast(null), 4000);
+        }}
       />
 
       <VisionCaptureModal
