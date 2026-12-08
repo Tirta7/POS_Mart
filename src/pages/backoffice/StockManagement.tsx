@@ -3336,7 +3336,7 @@ const StockManagement: React.FC = () => {
                         className="ios-btn-zap" 
                         title="Buat barcode internal otomatis"
                         onClick={() => {
-                          const autoCode = generateInternalBarcode(products);
+                          const autoCode = generateInternalBarcode(products, [boxBarcode, retailBarcode, productId].filter(Boolean));
                           setBoxBarcode(autoCode);
                           setProductId(autoCode);
                         }}
@@ -3395,8 +3395,13 @@ const StockManagement: React.FC = () => {
                         title="Buat barcode eceran otomatis turunan dari dus"
                         style={{ background: '#f3e8ff', color: '#7c3aed' }}
                         onClick={() => {
-                          const base = boxBarcode.trim() || productId.trim() || '899';
-                          setRetailBarcode(`${base}-1`);
+                          const existingBase = boxBarcode.trim() || productId.trim();
+                          if (existingBase) {
+                            setRetailBarcode(`${existingBase}-1`);
+                          } else {
+                            const autoRetail = generateInternalBarcode(products, [boxBarcode, retailBarcode, productId].filter(Boolean));
+                            setRetailBarcode(autoRetail);
+                          }
                         }}
                       >
                         ⚡

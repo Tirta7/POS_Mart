@@ -15,6 +15,7 @@
 
 export const INTERNAL_BARCODE_PREFIX = 'SK';
 const INTERNAL_PATTERN = /^SK\d{6}$/;
+const INTERNAL_SEQ_STORAGE_KEY = 'velco_internal_barcode_seq_v1';
 
 export const isInternalBarcode = (code?: string | null): boolean =>
   !!code && INTERNAL_PATTERN.test(code);
@@ -22,28 +23,73 @@ export const isInternalBarcode = (code?: string | null): boolean =>
 interface HasCodes {
   id: string;
   barcode?: string;
+  boxBarcode?: string;
+  midBarcode?: string;
+  retailBarcode?: string;
+  variants?: Array<{ id?: string; barcode?: string }>;
 }
 
-const parseSeq = (code?: string): number =>
+const parseSeq = (code?: string | null): number =>
   isInternalBarcode(code) ? parseInt((code as string).slice(INTERNAL_BARCODE_PREFIX.length), 10) : 0;
 
-export const generateInternalBarcode = (products: HasCodes[]): string => {
+const readStoredSeq = (): number => {
+  try {
+    if (typeof localStorage === 'undefined') return 0;
+    const raw = localStorage.getItem(INTERNAL_SEQ_STORAGE_KEY);
+    const num = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  } catch {
+    return 0;
+  }
+};
+
+const writeStoredSeq = (seq: number): void => {
+  try {
+    if (typeof localStorage !== 'undefined' && seq > 0) {
+      localStorage.setItem(INTERNAL_SEQ_STORAGE_KEY, String(seq));
+    }
+  } catch {
+    // Abaikan bila localStorage tidak tersedia
+  }
+};
+
+export const generateInternalBarcode = (products: HasCodes[], extraUsed: string[] = []): string => {
   const used = new Set<string>();
-  let maxExisting = 0;
+  let maxExisting = readStoredSeq();
+
+  const register = (code?: string | null) => {
+    const clean = (code || '').trim();
+    if (!clean) return;
+    used.add(clean);
+    const seq = parseSeq(clean);
+    if (seq > maxExisting) maxExisting = seq;
+  };
+
   for (const p of products) {
-    used.add(p.id);
-    if (p.barcode) used.add(p.barcode);
-    maxExisting = Math.max(maxExisting, parseSeq(p.id), parseSeq(p.barcode));
+    register(p.id);
+    register(p.barcode);
+    register(p.boxBarcode);
+    register(p.midBarcode);
+    register(p.retailBarcode);
+    if (Array.isArray(p.variants)) {
+      for (const v of p.variants) {
+        register(v.id);
+        register(v.barcode);
+      }
+    }
+  }
+  for (const code of extraUsed) {
+    register(code);
   }
 
   let next = maxExisting + 1;
-
   let code = INTERNAL_BARCODE_PREFIX + String(next).padStart(6, '0');
   while (used.has(code)) {
     next += 1;
     code = INTERNAL_BARCODE_PREFIX + String(next).padStart(6, '0');
   }
 
+  writeStoredSeq(next);
   return code;
 };
 
