@@ -99,6 +99,7 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
   const [applyVariants, setApplyVariants] = useState<boolean>(true);
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [confirmStep, setConfirmStep] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   // Active products only (ignore archived/inactive)
@@ -130,6 +131,7 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
     setSearchQuery('');
     setErrorMsg('');
     setIsSaving(false);
+    setConfirmStep(false);
 
     const matching = activeProducts.filter(p => initCat === 'Semua' || p.category === initCat);
     setSelectedIds(new Set(matching.map(p => p.id)));
@@ -303,6 +305,25 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
     setSelectedIds(next);
   };
 
+  // Reset 2-step confirmation whenever rules or selection change
+  useEffect(() => {
+    setConfirmStep(false);
+  }, [
+    selectedCategory, selectedIds, direction, mode, valueInput, roundStep, roundDir,
+    applySelling, applyWholesale, applyBox, scaleBoxByCapacity, applyMid, applyPurchase, applyVariants
+  ]);
+
+  const activeFieldsSummary = useMemo(() => {
+    const list: string[] = [];
+    if (applySelling) list.push('Ecer');
+    if (applyWholesale) list.push('Grosir');
+    if (applyBox) list.push('Dus');
+    if (applyMid) list.push('Menengah/Slop');
+    if (applyPurchase) list.push('Modal');
+    if (applyVariants) list.push('Varian');
+    return list.join(', ') || 'Belum ada kolom dipilih';
+  }, [applySelling, applyWholesale, applyBox, applyMid, applyPurchase, applyVariants]);
+
   const handleSave = async () => {
     if (selectedChangedRows.length === 0 || isSaving) return;
     setErrorMsg('');
@@ -356,10 +377,40 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
       }}
     >
+      <style>{`
+        .bulk-price-body {
+          display: grid;
+          grid-template-columns: minmax(290px, 335px) 1fr;
+          gap: 0;
+          flex: 1;
+          min-height: 0;
+          overflow: hidden;
+        }
+        .bulk-price-left {
+          padding: 16px;
+          background: #f8fafc;
+          border-right: 1px solid #e2e8f0;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 13px;
+        }
+        @media (max-width: 820px) {
+          .bulk-price-body {
+            grid-template-columns: 1fr;
+            overflow-y: auto;
+          }
+          .bulk-price-left {
+            border-right: none;
+            border-bottom: 1px solid #e2e8f0;
+            overflow-y: visible;
+          }
+        }
+      `}</style>
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '1040px',
+          background: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '1080px',
           maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden',
           boxShadow: '0 24px 54px rgba(0,0,0,0.28)', border: '1px solid #e2e8f0'
         }}
@@ -395,15 +446,9 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
         </div>
 
         {/* Body */}
-        <div style={{
-          display: 'grid', gridTemplateColumns: 'minmax(290px, 340px) 1fr',
-          gap: '0', flex: 1, minHeight: 0, overflow: 'hidden'
-        }}>
+        <div className="bulk-price-body">
           {/* Left Panel: Rules & Controls */}
-          <div style={{
-            padding: '16px', background: '#f8fafc', borderRight: '1px solid #e2e8f0',
-            overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px'
-          }}>
+          <div className="bulk-price-left">
             {/* 1. Target Category */}
             <div>
               <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>
@@ -681,9 +726,9 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
                       <input type="checkbox" checked={allFilteredChecked} onChange={toggleSelectAllFiltered} />
                     </th>
                     <th style={{ padding: '9px 8px' }}>Produk</th>
-                    <th style={{ padding: '9px 8px' }}>Harga Ecer (Lama → Baru)</th>
-                    <th style={{ padding: '9px 8px' }}>Grosir / Dus</th>
-                    <th style={{ padding: '9px 10px', textAlign: 'right' }}>Margin Baru</th>
+                    <th style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>Harga Ecer (Lama → Baru)</th>
+                    <th style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>Grosir / Menengah / Dus</th>
+                    <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Margin Baru</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -711,60 +756,83 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
                         <td style={{ padding: '8px 10px' }} onClick={(e) => e.stopPropagation()}>
                           <input type="checkbox" checked={checked} onChange={() => toggleOne(row.product.id)} />
                         </td>
-                        <td style={{ padding: '8px 8px', maxWidth: '220px' }}>
+                        <td style={{ padding: '9px 8px', maxWidth: '220px' }}>
                           <div style={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {row.product.name}
                           </div>
-                          <div style={{ fontSize: '10.5px', color: '#64748b' }}>
-                            {row.product.category}
-                            {row.product.boxCapacity && row.product.boxCapacity > 1 ? ` • 1 Dus = ${row.product.boxCapacity} ${row.product.unit}` : ''}
+                          <div style={{ fontSize: '10.5px', color: '#64748b', display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center', marginTop: '2px' }}>
+                            <span>
+                              {row.product.category}
+                              {row.product.boxCapacity && row.product.boxCapacity > 1 ? ` • 1 Dus = ${row.product.boxCapacity} ${row.product.unit}` : ''}
+                            </span>
+                            {row.updatedVariants.length > 0 && (
+                              <span style={{
+                                fontSize: '9.5px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
+                                background: '#ede9fe', color: '#6d28d9'
+                              }}>
+                                {row.updatedVariants.length} varian ikut diubah
+                              </span>
+                            )}
                           </div>
                         </td>
-                        <td style={{ padding: '8px 8px' }}>
+                        <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>
                           {row.newSelling !== row.oldSelling ? (
-                            <div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                               <span style={{ textDecoration: 'line-through', color: '#94a3b8', fontSize: '11px' }}>
                                 {formatIDR(row.oldSelling)}
                               </span>
-                              {' → '}
-                              <b style={{ color: diffSelling > 0 ? '#15803d' : '#dc2626' }}>
-                                {formatIDR(row.newSelling)}
-                              </b>
-                              <span style={{
-                                marginLeft: '5px', fontSize: '10px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
-                                background: diffSelling > 0 ? '#dcfce7' : '#fee2e2',
-                                color: diffSelling > 0 ? '#166534' : '#991b1b'
-                              }}>
-                                {diffSelling > 0 ? '+' : ''}{diffSelling.toLocaleString('id-ID')}
-                              </span>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                <b style={{ color: diffSelling > 0 ? '#15803d' : '#dc2626', fontSize: '12.5px' }}>
+                                  → {formatIDR(row.newSelling)}
+                                </b>
+                                <span style={{
+                                  fontSize: '10px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
+                                  background: diffSelling > 0 ? '#dcfce7' : '#fee2e2',
+                                  color: diffSelling > 0 ? '#166534' : '#991b1b'
+                                }}>
+                                  {diffSelling > 0 ? '+' : ''}{diffSelling.toLocaleString('id-ID')}
+                                </span>
+                              </div>
                             </div>
                           ) : (
                             <span style={{ color: '#475569' }}>{formatIDR(row.oldSelling)}</span>
                           )}
                           {row.newPurchase !== row.oldPurchase && (
-                            <div style={{ fontSize: '10px', color: '#b45309', marginTop: '2px' }}>
+                            <div style={{ fontSize: '10px', color: '#b45309', marginTop: '3px' }}>
                               Modal: {formatIDR(row.oldPurchase)} → <b>{formatIDR(row.newPurchase)}</b>
                             </div>
                           )}
                         </td>
-                        <td style={{ padding: '8px 8px', fontSize: '11px' }}>
-                          {row.oldWholesale > 0 && (
-                            <div>
-                              Grosir: {row.newWholesale !== row.oldWholesale
-                                ? <><span style={{ textDecoration: 'line-through', color: '#94a3b8' }}>{formatIDR(row.oldWholesale)}</span> → <b style={{ color: '#1d4ed8' }}>{formatIDR(row.newWholesale)}</b></>
-                                : formatIDR(row.oldWholesale)}
-                            </div>
-                          )}
-                          {row.oldBox > 0 && (
-                            <div>
-                              Dus: {row.newBox !== row.oldBox
-                                ? <><span style={{ textDecoration: 'line-through', color: '#94a3b8' }}>{formatIDR(row.oldBox)}</span> → <b style={{ color: '#b45309' }}>{formatIDR(row.newBox)}</b></>
-                                : formatIDR(row.oldBox)}
-                            </div>
-                          )}
-                          {row.oldWholesale === 0 && row.oldBox === 0 && (
-                            <span style={{ color: '#94a3b8' }}>-</span>
-                          )}
+                        <td style={{ padding: '9px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            {row.oldWholesale > 0 && (
+                              <div>
+                                <span style={{ color: '#64748b' }}>Grosir: </span>
+                                {row.newWholesale !== row.oldWholesale
+                                  ? <><span style={{ textDecoration: 'line-through', color: '#94a3b8' }}>{formatIDR(row.oldWholesale)}</span> → <b style={{ color: '#1d4ed8' }}>{formatIDR(row.newWholesale)}</b></>
+                                  : <span>{formatIDR(row.oldWholesale)}</span>}
+                              </div>
+                            )}
+                            {row.oldMid > 0 && (
+                              <div>
+                                <span style={{ color: '#64748b' }}>{row.product.midUnitName || 'Slop'}: </span>
+                                {row.newMid !== row.oldMid
+                                  ? <><span style={{ textDecoration: 'line-through', color: '#94a3b8' }}>{formatIDR(row.oldMid)}</span> → <b style={{ color: '#7c3aed' }}>{formatIDR(row.newMid)}</b></>
+                                  : <span>{formatIDR(row.oldMid)}</span>}
+                              </div>
+                            )}
+                            {row.oldBox > 0 && (
+                              <div>
+                                <span style={{ color: '#64748b' }}>Dus: </span>
+                                {row.newBox !== row.oldBox
+                                  ? <><span style={{ textDecoration: 'line-through', color: '#94a3b8' }}>{formatIDR(row.oldBox)}</span> → <b style={{ color: '#b45309' }}>{formatIDR(row.newBox)}</b></>
+                                  : <span>{formatIDR(row.oldBox)}</span>}
+                              </div>
+                            )}
+                            {row.oldWholesale === 0 && row.oldMid === 0 && row.oldBox === 0 && (
+                              <span style={{ color: '#94a3b8' }}>-</span>
+                            )}
+                          </div>
                         </td>
                         <td style={{ padding: '8px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           {row.newPurchase > 0 ? (
@@ -793,41 +861,66 @@ export const BulkPriceUpdateModal: React.FC<BulkPriceUpdateModalProps> = ({
           padding: '12px 20px', borderTop: '1px solid #e2e8f0', background: '#f8fafc',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', flexShrink: 0
         }}>
-          <div style={{ fontSize: '12px', color: '#475569' }}>
-            Total akan diperbarui: <b style={{ color: '#0f172a' }}>{selectedChangedRows.length} produk</b>
-            {numericValue <= 0 && <span style={{ color: '#dc2626', marginLeft: '8px', fontWeight: 700 }}>(Masukkan nominal/persen &gt; 0)</span>}
+          <div style={{ fontSize: '12px', color: '#475569', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <div>
+              Ringkasan: <b style={{ color: direction === 'up' ? '#15803d' : '#dc2626' }}>
+                {direction === 'up' ? 'Naik +' : 'Turun -'}{mode === 'amount' ? formatIDR(numericValue) : `${numericValue}%`}
+              </b>
+              {' • '}<b>{selectedChangedRows.length} produk</b>
+              {numericValue <= 0 && <span style={{ color: '#dc2626', marginLeft: '8px', fontWeight: 700 }}>(Masukkan nilai &gt; 0)</span>}
+            </div>
+            <div style={{ fontSize: '10.5px', color: '#64748b' }}>
+              Kolom aktif: <b>{activeFieldsSummary}</b>
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <button
               type="button"
               disabled={isSaving}
-              onClick={onClose}
+              onClick={() => confirmStep ? setConfirmStep(false) : onClose()}
               style={{
                 padding: '9px 16px', borderRadius: '9px', border: '1px solid #cbd5e1',
                 background: '#ffffff', color: '#334155', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer'
               }}
             >
-              Batal
+              {confirmStep ? 'Kembali' : 'Batal'}
             </button>
-            <button
-              type="button"
-              disabled={isSaving || selectedChangedRows.length === 0}
-              onClick={handleSave}
-              style={{
-                padding: '9px 18px', borderRadius: '9px', border: 'none',
-                background: selectedChangedRows.length === 0 ? '#94a3b8' : (direction === 'up' ? '#16a34a' : '#dc2626'),
-                color: '#ffffff', fontSize: '12.5px', fontWeight: 800,
-                cursor: isSaving || selectedChangedRows.length === 0 ? 'not-allowed' : 'pointer',
-                display: 'inline-flex', alignItems: 'center', gap: '7px'
-              }}
-            >
-              {isSaving ? <RefreshCw size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-              <span>
-                {isSaving
-                  ? 'Menyimpan ke Database...'
-                  : `Terapkan ke ${selectedChangedRows.length} Produk`}
-              </span>
-            </button>
+            {!confirmStep ? (
+              <button
+                type="button"
+                disabled={isSaving || selectedChangedRows.length === 0}
+                onClick={() => setConfirmStep(true)}
+                style={{
+                  padding: '9px 18px', borderRadius: '9px', border: 'none',
+                  background: selectedChangedRows.length === 0 ? '#94a3b8' : (direction === 'up' ? '#16a34a' : '#dc2626'),
+                  color: '#ffffff', fontSize: '12.5px', fontWeight: 800,
+                  cursor: isSaving || selectedChangedRows.length === 0 ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex', alignItems: 'center', gap: '7px'
+                }}
+              >
+                <CheckCircle2 size={15} />
+                <span>Terapkan ke {selectedChangedRows.length} Produk</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isSaving || selectedChangedRows.length === 0}
+                onClick={handleSave}
+                style={{
+                  padding: '9px 18px', borderRadius: '9px', border: '2px solid #0f172a',
+                  background: '#0f172a', color: '#ffffff', fontSize: '12.5px', fontWeight: 800,
+                  cursor: isSaving ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex', alignItems: 'center', gap: '7px'
+                }}
+              >
+                {isSaving ? <RefreshCw size={15} className="animate-spin" /> : <CheckCircle2 size={15} color="#4ade80" />}
+                <span>
+                  {isSaving
+                    ? 'Menyimpan Permanen...'
+                    : `Ya, Simpan Permanen (${selectedChangedRows.length} Produk)`}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
