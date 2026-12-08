@@ -3137,30 +3137,43 @@ app.post('/api/analytics/vision/detect', async (req, res) => {
     const catalogLines = catalog.slice(0, 120).map(c => `- ID: ${c.id} | Nama: ${c.name} | Kategori: ${c.category || '-'}`).join('\n');
     const prompt = `Anda adalah sistem deteksi produk POS ritel. Identifikasi produk utama yang ditunjukkan pada gambar dan cocokkan dengan SATU produk paling sesuai dari katalog berikut:\n${catalogLines}\n\nBalas HANYA dalam JSON valid tanpa markdown:\n{"matchedProductId":"<ID atau null>","productName":"<Nama atau null>","confidence":0.0,"reason":"<alasan singkat bahasa Indonesia>"}`;
 
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: 'image/jpeg', data: cleanBase64 } }
-            ]
-          }],
-          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
-        })
-      }
-    );
+    const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    let geminiRes = null;
+    let lastErrTxt = '';
+    for (const model of modelsToTry) {
+      geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey
+          },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: 'image/jpeg', data: cleanBase64 } }
+              ]
+            }],
+            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+          })
+        }
+      );
+      if (geminiRes.ok) break;
+      lastErrTxt = await geminiRes.text();
+    }
 
-    if (!geminiRes.ok) {
-      const errTxt = await geminiRes.text();
-      return res.status(502).json({ configured: true, error: `Vision API error: ${errTxt.slice(0, 200)}` });
+    if (!geminiRes || !geminiRes.ok) {
+      return res.status(502).json({ configured: true, error: `Vision API error: ${lastErrTxt.slice(0, 200)}` });
     }
 
     const geminiData = await geminiRes.json();
-    const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    const rawText = (geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
     let parsed = {};
     try {
       parsed = JSON.parse(rawText);
