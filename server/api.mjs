@@ -3137,7 +3137,7 @@ app.post('/api/analytics/vision/detect', async (req, res) => {
     const catalogLines = catalog.slice(0, 120).map(c => `- ID: ${c.id} | Nama: ${c.name} | Kategori: ${c.category || '-'}`).join('\n');
     const prompt = `Anda adalah sistem deteksi produk POS ritel. Identifikasi produk utama yang ditunjukkan pada gambar dan cocokkan dengan SATU produk paling sesuai dari katalog berikut:\n${catalogLines}\n\nBalas HANYA dalam JSON valid tanpa markdown:\n{"matchedProductId":"<ID atau null>","productName":"<Nama atau null>","confidence":0.0,"reason":"<alasan singkat bahasa Indonesia>"}`;
 
-    const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'];
     let geminiRes = null;
     let lastErrTxt = '';
     for (const model of modelsToTry) {

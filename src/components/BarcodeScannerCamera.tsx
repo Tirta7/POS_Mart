@@ -393,6 +393,10 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
       showToastFeedback('error', 'Cloud AI butuh GEMINI_API_KEY di server');
       return;
     }
+    if (res.error) {
+      showToastFeedback('error', res.error);
+      return;
+    }
     if (res.matchedProductId) {
       handlePickVisionProduct(res.matchedProductId);
     } else {
