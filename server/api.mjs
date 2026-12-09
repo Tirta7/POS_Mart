@@ -2430,20 +2430,142 @@ app.get('/api/saas/drafts/:key', async (req, res) => {
   }
 });
 
+// ==========================================
+// DELTA SYNC DRAF (RINGAN & REAL-TIME ANTAR HP <-> LAPTOP)
+// Menghindari upload ulang puluhan foto Base64 & batas 1MB WebSocket Socket.IO
+// ==========================================
+app.post('/api/saas/drafts/grDrafts/upsert-item', async (req, res) => {
+  try {
+    const item = req.body?.item;
+    if (!item || !item.id) {
+      return res.status(400).json({ error: 'Item draf tidak valid.' });
+    }
+    const existing = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'grDrafts' } }
+    });
+    let drafts = [];
+    if (existing?.value) {
+      try {
+        const parsed = JSON.parse(existing.value);
+        if (Array.isArray(parsed)) drafts = parsed;
+      } catch {}
+    }
+
+    // Pastikan ada container GLOBAL-DRAFT
+    if (drafts.length === 0) {
+      drafts = [{
+        grNumber: 'GLOBAL-DRAFT',
+        savedAt: new Date().toISOString(),
+        draftId: 'DRAFT-GLOBAL',
+        items: [item]
+      }];
+    } else {
+      let replaced = false;
+      drafts = drafts.map((d) => {
+        const list = Array.isArray(d.items) ? [...d.items] : [];
+        const idx = list.findIndex((it) => String(it.id) === String(item.id));
+        if (idx >= 0) {
+          list[idx] = item;
+          replaced = true;
+          return { ...d, savedAt: new Date().toISOString(), items: list };
+        }
+        return d;
+      });
+      if (!replaced) {
+        const first = drafts[0];
+        drafts[0] = {
+          ...first,
+          savedAt: new Date().toISOString(),
+          items: [...(Array.isArray(first.items) ? first.items : []), item]
+        };
+      }
+    }
+
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'grDrafts' } },
+      update: { value: JSON.stringify(drafts) },
+      create: { tenant_id: req.tenantId, key: 'grDrafts', value: JSON.stringify(drafts) }
+    });
+
+    const io = getIo();
+    if (io) {
+      const itemJsonLen = JSON.stringify(item).length;
+      if (itemJsonLen > 300_000) {
+        io.to(req.tenantId).emit('draft_updated_grDrafts', { __reload: true });
+      } else {
+        io.to(req.tenantId).emit('draft_item_upserted_grDrafts', { item });
+      }
+    }
+    const totalItems = drafts.reduce((sum, d) => sum + (Array.isArray(d.items) ? d.items.length : 0), 0);
+    res.json({ success: true, totalItems });
+  } catch (err) {
+    console.error('Error upserting draft item:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/drafts/grDrafts/remove-items', async (req, res) => {
+  try {
+    const itemIds = Array.isArray(req.body?.itemIds) ? req.body.itemIds.map(String) : [];
+    if (itemIds.length === 0) {
+      return res.status(400).json({ error: 'Daftar ID item kosong.' });
+    }
+    const idSet = new Set(itemIds);
+    const existing = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'grDrafts' } }
+    });
+    let drafts = [];
+    if (existing?.value) {
+      try {
+        const parsed = JSON.parse(existing.value);
+        if (Array.isArray(parsed)) drafts = parsed;
+      } catch {}
+    }
+
+    const nextDrafts = drafts
+      .map((d) => ({
+        ...d,
+        savedAt: new Date().toISOString(),
+        items: (Array.isArray(d.items) ? d.items : []).filter((it) => !idSet.has(String(it.id)))
+      }))
+      .filter((d) => d.items.length > 0);
+
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: req.tenantId, key: 'grDrafts' } },
+      update: { value: JSON.stringify(nextDrafts) },
+      create: { tenant_id: req.tenantId, key: 'grDrafts', value: JSON.stringify(nextDrafts) }
+    });
+
+    const io = getIo();
+    if (io) {
+      io.to(req.tenantId).emit('draft_items_removed_grDrafts', { itemIds });
+    }
+    res.json({ success: true, removedCount: itemIds.length });
+  } catch (err) {
+    console.error('Error removing draft items:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/saas/drafts/:key', async (req, res) => {
   try {
     const data = req.body; // should be JSON object/array
-    const draft = await prisma.draft.upsert({
+    const serialized = JSON.stringify(data);
+    await prisma.draft.upsert({
       where: { tenant_id_key: { tenant_id: req.tenantId, key: req.params.key } },
-      update: { value: JSON.stringify(data) },
-      create: { tenant_id: req.tenantId, key: req.params.key, value: JSON.stringify(data) }
+      update: { value: serialized },
+      create: { tenant_id: req.tenantId, key: req.params.key, value: serialized }
     });
-    // Broadcast explicitly for this draft key
+    // Broadcast explicitly for this draft key — bila payload > 250KB, kirim sinyal reload ringan agar tidak menabrak limit WebSocket!
     const io = getIo();
     if (io) {
-      io.to(req.tenantId).emit(`draft_updated_${req.params.key}`, data);
+      if (serialized.length > 250_000) {
+        io.to(req.tenantId).emit(`draft_updated_${req.params.key}`, { __reload: true });
+      } else {
+        io.to(req.tenantId).emit(`draft_updated_${req.params.key}`, data);
+      }
     }
-    res.json(data);
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

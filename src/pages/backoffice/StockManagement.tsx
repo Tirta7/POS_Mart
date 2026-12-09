@@ -282,7 +282,7 @@ const StockManagement: React.FC = () => {
   const [grNumber, setGrNumber] = useState(makeGrNumber);
 
   // Draf Tersimpan (disimpan di Database via API)
-  const { drafts, saveDrafts } = useDraftStore();
+  const { drafts, saveDrafts, upsertDraftItem, removeDraftItems } = useDraftStore();
   const [showDraftModal, setShowDraftModal] = useState(false);
   // Pilihan item di daftar draf + drawer review (Lihat 1 item / Lanjutkan beberapa item)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -441,9 +441,7 @@ const StockManagement: React.FC = () => {
             ? [...pendingVisionSignatures]
             : (draftItems[draftIdx]?.visionSignatures || undefined),
         };
-        const nextItems = [...draftItems];
-        nextItems[draftIdx] = updatedItem;
-        saveDrafts([{ grNumber: 'GLOBAL-DRAFT', savedAt: new Date().toISOString(), draftId: 'DRAFT-GLOBAL', items: nextItems }]);
+        await upsertDraftItem(updatedItem);
         if (pendingVisionSignatures.length > 0) {
           const savedProfiles = await upsertVisionProfile({
             productId: updatedItem.id,
@@ -698,10 +696,8 @@ const StockManagement: React.FC = () => {
         })),
         visionSignatures: pendingVisionSignatures.length > 0 ? [...pendingVisionSignatures] : undefined,
       };
-      const nextItems = [...draftItems, newItem];
-      
-      // Update global draft
-      saveDrafts([{ grNumber: 'GLOBAL-DRAFT', savedAt: new Date().toISOString(), draftId: 'DRAFT-GLOBAL', items: nextItems }]);
+      // Delta sync: kirim HANYA 1 item baru ini agar HP <-> Laptop langsung sinkron < 0.5 detik!
+      await upsertDraftItem(newItem);
 
       // Simpan sampel Visual AI untuk produk baru jika direkam dengan kamera record
       if (pendingVisionSignatures.length > 0) {
@@ -794,21 +790,17 @@ const StockManagement: React.FC = () => {
       image: updated.image || undefined,
       variants: updated.variants && updated.variants.length > 0 ? updated.variants : undefined,
     };
-    const next = drafts.map(d => ({
-      ...d,
-      items: (d.items || []).map((i: any) => i.id === updated.id ? { ...i, ...fields } : i),
-    }));
-    saveDrafts(next);
+    const existingDraftItem = drafts.flatMap(d => d.items || []).find((i: any) => i.id === updated.id);
+    if (existingDraftItem) {
+      upsertDraftItem({ ...existingDraftItem, ...fields });
+    }
     setReviewItems(prev => prev ? prev.map(i => i.id === updated.id ? { ...i, ...fields } : i) : prev);
   };
 
   // Hapus satu item dari draf (draf yang kosong ikut dihapus)
   const handleRemoveDraftItem = (itemId: string) => {
     if (!window.confirm('Hapus item ini dari draf? Item belum masuk stok dan akan hilang.')) return;
-    const next = drafts
-      .map(d => ({ ...d, items: (d.items || []).filter((i: any) => i.id !== itemId) }))
-      .filter(d => d.items.length > 0);
-    saveDrafts(next);
+    removeDraftItems([itemId]);
     setSelectedIds(prev => prev.filter(x => x !== itemId));
   };
 
@@ -1020,11 +1012,9 @@ const StockManagement: React.FC = () => {
     await applyItemsToStock(items, ref);
     writePostedLog(ref, items);
 
-    const ids = new Set(items.map(i => i.id));
-    const next = drafts
-      .map(d => ({ ...d, items: (d.items || []).filter((i: any) => !ids.has(i.id)) }))
-      .filter(d => d.items.length > 0);
-    saveDrafts(next);
+    const postedIds = items.map(i => String(i.id));
+    await removeDraftItems(postedIds);
+    const ids = new Set(postedIds);
     setSelectedIds(prev => prev.filter(id => !ids.has(id)));
     return ref;
   };
@@ -2686,9 +2676,7 @@ const StockManagement: React.FC = () => {
                                     type="button"
                                     title="Batal Tambah (Hapus Draf)"
                                     onClick={() => {
-                                      const nextItems = draftItems.filter(si => si.id !== p.id);
-                                      const newDraft = [{ grNumber: 'GLOBAL-DRAFT', savedAt: new Date().toISOString(), draftId: 'DRAFT-GLOBAL', items: nextItems }];
-                                      saveDrafts(newDraft);
+                                      removeDraftItems([String(p.id)]);
                                     }}
                                     style={{
                                       width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #fecaca',
@@ -2997,9 +2985,7 @@ const StockManagement: React.FC = () => {
                         <button 
                           className="mobile-action-icon text-red"
                           onClick={() => {
-                            const nextItems = draftItems.filter(si => si.id !== p.id);
-                            const newDraft = [{ grNumber: 'GLOBAL-DRAFT', savedAt: new Date().toISOString(), draftId: 'DRAFT-GLOBAL', items: nextItems }];
-                            saveDrafts(newDraft);
+                            removeDraftItems([String(p.id)]);
                           }}
                           title="Hapus Draf"
                         >

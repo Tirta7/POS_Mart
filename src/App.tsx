@@ -182,11 +182,41 @@ function App() {
       scheduleRefresh('customers', fetchCustomers, 400);
     };
 
-    const handleGrDrafts = (draftsArr: any) => {
-      useDraftStore.setState({ drafts: Array.isArray(draftsArr) ? draftsArr : [] });
+    const handleGrDrafts = (payload: any) => {
+      if (payload && payload.__reload) {
+        scheduleRefresh('grDrafts', () => useDraftStore.getState().fetchDrafts(), 250);
+        return;
+      }
+      if (Array.isArray(payload)) {
+        useDraftStore.setState({ drafts: payload });
+      }
+    };
+
+    const handleGrDraftItemUpserted = (payload: any) => {
+      if (payload?.item) {
+        useDraftStore.getState().applyRemoteUpsertItem(payload.item);
+      } else {
+        scheduleRefresh('grDrafts', () => useDraftStore.getState().fetchDrafts(), 250);
+      }
+    };
+
+    const handleGrDraftItemsRemoved = (payload: any) => {
+      if (Array.isArray(payload?.itemIds)) {
+        useDraftStore.getState().applyRemoteRemoveItems(payload.itemIds);
+      } else {
+        scheduleRefresh('grDrafts', () => useDraftStore.getState().fetchDrafts(), 250);
+      }
+    };
+
+    const handleSocketReconnect = () => {
+      scheduleRefresh('grDrafts', () => useDraftStore.getState().fetchDrafts(), 300);
     };
 
     const handlePosHold = (heldArr: any) => {
+      if (heldArr && heldArr.__reload) {
+        scheduleRefresh('posHold', () => useHoldStore.getState().fetchHeldOrders(), 250);
+        return;
+      }
       useHoldStore.setState({ heldOrders: Array.isArray(heldArr) ? heldArr : [] });
     };
 
@@ -195,7 +225,10 @@ function App() {
     socket.on('stock_mutation_updated', handleStockMutation);
     socket.on('customer_orders_updated', handleCustomerOrdersUpdated);
     socket.on('draft_updated_grDrafts', handleGrDrafts);
+    socket.on('draft_item_upserted_grDrafts', handleGrDraftItemUpserted);
+    socket.on('draft_items_removed_grDrafts', handleGrDraftItemsRemoved);
     socket.on('draft_updated_posHold', handlePosHold);
+    socket.on('connect', handleSocketReconnect);
 
     return () => {
       Object.values(debounceTimers).forEach((t) => clearTimeout(t));
@@ -204,7 +237,10 @@ function App() {
       socket.off('stock_mutation_updated', handleStockMutation);
       socket.off('customer_orders_updated', handleCustomerOrdersUpdated);
       socket.off('draft_updated_grDrafts', handleGrDrafts);
+      socket.off('draft_item_upserted_grDrafts', handleGrDraftItemUpserted);
+      socket.off('draft_items_removed_grDrafts', handleGrDraftItemsRemoved);
       socket.off('draft_updated_posHold', handlePosHold);
+      socket.off('connect', handleSocketReconnect);
     };
   }, [currentUser]);
 
