@@ -2081,7 +2081,7 @@ const StockManagement: React.FC = () => {
                     <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f8fafc', borderBottom: '2px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.04)', padding: '11px 12px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'right', width: '125px', verticalAlign: 'middle' }}>HARGA DUS</th>
                     <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f8fafc', borderBottom: '2px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.04)', padding: '11px 12px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'right', width: '125px', verticalAlign: 'middle' }}>HARGA MENENGAH</th>
                     <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f8fafc', borderBottom: '2px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.04)', padding: '11px 12px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'center', width: '120px', verticalAlign: 'middle' }}>PROFIT MARGIN</th>
-                    <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f8fafc', borderBottom: '2px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.04)', padding: '11px 12px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'center', width: '140px', verticalAlign: 'middle' }}>AKSI</th>
+                    <th style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f8fafc', borderBottom: '2px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.04)', padding: '11px 14px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'center', width: '196px', minWidth: '196px', verticalAlign: 'middle' }}>AKSI</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2664,118 +2664,118 @@ const StockManagement: React.FC = () => {
                           </td>
 
                           {/* Aksi */}
-                          <td style={{ padding: '8px 12px', verticalAlign: 'middle', textAlign: 'center' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}>
-                              {p.isPending ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    title="Cetak Label Barcode"
-                                    onClick={() => { setLabelTier('retail'); setLabelCopies(Math.max(1, Math.ceil(Number(p.stock)))); setLabelProduct(p); }}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #bfdbfe',
-                                      background: '#eff6ff', color: '#2563eb', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <Printer size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Batal Tambah (Hapus Draf)"
-                                    onClick={() => {
-                                      removeDraftItems([String(p.id)]);
-                                    }}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #fecaca',
-                                      background: '#fef2f2', color: '#ef4444', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    title="Restock / Barang Masuk"
-                                    onClick={() => openRestockModal(p)}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #bbf7d0',
-                                      background: '#f0fdf4', color: '#10b981', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <ArrowDownToLine size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Cetak Label Barcode"
-                                    onClick={() => { setLabelTier('retail'); setLabelCopies(1); setLabelProduct(p); }}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #bfdbfe',
-                                      background: '#eff6ff', color: '#2563eb', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <Printer size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title={visionCount > 0 ? `Rekam ulang Visual AI (${visionCount} sampel)` : 'Rekam Visual AI (Deteksi Kamera Kasir)'}
-                                    onClick={() => setQuickVisionProduct(p)}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px',
-                                      border: visionCount > 0 ? '1px solid #c084fc' : '1px solid #e9d5ff',
-                                      background: visionCount > 0 ? '#f3e8ff' : '#faf5ff',
-                                      color: '#7c3aed', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <Camera size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Edit Master Data"
-                                    onClick={() => handleEditClick(p)}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #e2e8f0',
-                                      background: '#f8fafc', color: '#475569', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <Edit2 size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title={p.isActive === false ? 'Aktifkan kembali di Kasir POS' : 'Nonaktifkan (sembunyikan dari Kasir POS)'}
-                                    onClick={() => handleToggleActive(p)}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px',
-                                      border: p.isActive === false ? '1px solid #bbf7d0' : '1px solid #fde68a',
-                                      background: p.isActive === false ? '#f0fdf4' : '#fffbeb',
-                                      color: p.isActive === false ? '#16a34a' : '#d97706',
-                                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    {p.isActive === false ? <Eye size={13} /> : <EyeOff size={13} />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Hapus Produk"
-                                    onClick={() => handleDeleteProduct(p)}
-                                    style={{
-                                      width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #fecaca',
-                                      background: '#fef2f2', color: '#ef4444', display: 'inline-flex', alignItems: 'center',
-                                      justifyContent: 'center', cursor: 'pointer', transition: 'all 0.15s'
-                                    }}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                          <td style={{ padding: '8px 16px 8px 10px', verticalAlign: 'middle', textAlign: 'center' }}>
+                            {p.isPending ? (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                                <button
+                                  type="button"
+                                  title="Cetak Label Barcode"
+                                  onClick={() => { setLabelTier('retail'); setLabelCopies(Math.max(1, Math.ceil(Number(p.stock)))); setLabelProduct(p); }}
+                                  style={{
+                                    height: '26px', padding: '0 9px', borderRadius: '7px', border: '1px solid #bfdbfe',
+                                    background: '#eff6ff', color: '#1d4ed8', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '4px', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <Printer size={12} /> <span>Label</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Batal Tambah (Hapus Draf)"
+                                  onClick={() => {
+                                    removeDraftItems([String(p.id)]);
+                                  }}
+                                  style={{
+                                    height: '26px', padding: '0 9px', borderRadius: '7px', border: '1px solid #fecaca',
+                                    background: '#fef2f2', color: '#dc2626', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '4px', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <Trash2 size={12} /> <span>Hapus</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '4px', width: '176px', margin: '0 auto' }}>
+                                <button
+                                  type="button"
+                                  title="Restock / Barang Masuk"
+                                  onClick={() => openRestockModal(p)}
+                                  style={{
+                                    height: '25px', padding: '0 5px', borderRadius: '6px', border: '1px solid #bbf7d0',
+                                    background: '#f0fdf4', color: '#15803d', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '3px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <ArrowDownToLine size={11} /> <span>Stok</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Edit Master Data & Harga"
+                                  onClick={() => handleEditClick(p)}
+                                  style={{
+                                    height: '25px', padding: '0 5px', borderRadius: '6px', border: '1px solid #cbd5e1',
+                                    background: '#f8fafc', color: '#334155', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '3px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <Edit2 size={11} /> <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Cetak Label Barcode"
+                                  onClick={() => { setLabelTier('retail'); setLabelCopies(1); setLabelProduct(p); }}
+                                  style={{
+                                    height: '25px', padding: '0 5px', borderRadius: '6px', border: '1px solid #bfdbfe',
+                                    background: '#eff6ff', color: '#1d4ed8', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '3px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <Printer size={11} /> <span>Label</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title={visionCount > 0 ? `Rekam ulang Visual AI (${visionCount} sampel)` : 'Rekam Visual AI (Deteksi Kamera Kasir)'}
+                                  onClick={() => setQuickVisionProduct(p)}
+                                  style={{
+                                    height: '25px', padding: '0 5px', borderRadius: '6px',
+                                    border: visionCount > 0 ? '1px solid #a855f7' : '1px solid #e9d5ff',
+                                    background: visionCount > 0 ? '#f3e8ff' : '#faf5ff',
+                                    color: '#7c3aed', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '3px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <Camera size={11} /> <span>AI</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title={p.isActive === false ? 'Aktifkan kembali di Kasir POS' : 'Nonaktifkan (sembunyikan dari Kasir POS)'}
+                                  onClick={() => handleToggleActive(p)}
+                                  style={{
+                                    height: '25px', padding: '0 5px', borderRadius: '6px',
+                                    border: p.isActive === false ? '1px solid #bbf7d0' : '1px solid #fde68a',
+                                    background: p.isActive === false ? '#f0fdf4' : '#fffbeb',
+                                    color: p.isActive === false ? '#15803d' : '#b45309',
+                                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '3px',
+                                    fontSize: '10px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  {p.isActive === false ? <Eye size={11} /> : <EyeOff size={11} />}
+                                  <span>{p.isActive === false ? 'On' : 'Off'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Hapus Produk"
+                                  onClick={() => handleDeleteProduct(p)}
+                                  style={{
+                                    height: '25px', padding: '0 5px', borderRadius: '6px', border: '1px solid #fecaca',
+                                    background: '#fef2f2', color: '#dc2626', display: 'inline-flex', alignItems: 'center',
+                                    justifyContent: 'center', gap: '3px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <Trash2 size={11} /> <span>Hapus</span>
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
