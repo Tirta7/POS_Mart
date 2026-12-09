@@ -477,17 +477,25 @@ const StockManagement: React.FC = () => {
       const finalRetailBarcode = retailBarcode.trim() ? retailBarcode.trim() : (finalBarcode || null);
       const effectiveBarcode = finalRetailBarcode || finalBoxBarcode || null;
 
-      // Cek duplikat barcode terhadap produk lain (bukan diri sendiri)
-      const isDuplicate = products.some(p => {
-        if (p.id === editingId) return false;
-        const otherCodes = [p.barcode, p.boxBarcode, p.retailBarcode, p.midBarcode].filter(Boolean);
-        if (finalBoxBarcode && otherCodes.includes(finalBoxBarcode)) return true;
-        if (finalRetailBarcode && otherCodes.includes(finalRetailBarcode)) return true;
-        return false;
-      });
-      if (isDuplicate) {
-        alert(`Peringatan: Barcode "${finalRetailBarcode || finalBoxBarcode}" sudah digunakan oleh produk lain!`);
-        return;
+      // Cek duplikat barcode HANYA jika barcode benar-benar diubah & HANYA terhadap produk AKTIF lain (bukan diri sendiri / produk nonaktif)
+      const origBoxBc = (original.boxBarcode || '').trim() || null;
+      const origRetailBc = (original.retailBarcode || original.barcode || '').trim() || null;
+      const boxBcChanged = Boolean(finalBoxBarcode && finalBoxBarcode !== origBoxBc);
+      const retailBcChanged = Boolean(finalRetailBarcode && finalRetailBarcode !== origRetailBc);
+
+      if (boxBcChanged || retailBcChanged) {
+        const dupProduct = products.find(p => {
+          if (p.id === editingId || p.isActive === false) return false;
+          const otherCodes = [p.barcode, p.boxBarcode, p.retailBarcode, p.midBarcode].filter(Boolean);
+          if (boxBcChanged && finalBoxBarcode && otherCodes.includes(finalBoxBarcode)) return true;
+          if (retailBcChanged && finalRetailBarcode && otherCodes.includes(finalRetailBarcode)) return true;
+          return false;
+        });
+        if (dupProduct) {
+          const dupCode = boxBcChanged ? finalBoxBarcode : finalRetailBarcode;
+          alert(`Peringatan: Barcode "${dupCode}" sudah digunakan oleh produk aktif "${dupProduct.name}"!`);
+          return;
+        }
       }
 
       setIsSaving(true);
