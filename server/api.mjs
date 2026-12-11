@@ -1,11 +1,12 @@
 import 'dotenv/config';
 import express from 'express';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import pkg from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { getIo } from './socket.mjs';
-import { runAprioriServer, runFPGrowthServer } from './associationEngine.mjs';
+import { runAprioriServer, runParameterTuningSweepServer } from './associationEngine.mjs';
 
 const { PrismaClient } = pkg;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -2625,6 +2626,484 @@ app.post('/api/saas/supplier-payments', async (req, res) => {
 });
 
 // ==========================================
+// ENDPOINTS FULL BACKUP & RESTORE (+ GAMBAR PRODUK, VARIAN, VISUAL AI, BUNDLE)
+// ==========================================
+app.get('/api/saas/backup/full', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const includeHistory = req.query.includeHistory === 'true';
+
+    const [tenant, categories, products, customers, suppliers, drafts] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId } }),
+      prisma.category.findMany({ where: { tenant_id: tenantId }, orderBy: { name: 'asc' } }),
+      prisma.product.findMany({
+        where: { tenant_id: tenantId, deleted_at: null },
+        include: { variants: true },
+        orderBy: { name: 'asc' }
+      }),
+      prisma.customer.findMany({ where: { tenant_id: tenantId }, orderBy: { name: 'asc' } }),
+      prisma.supplier.findMany({ where: { tenant_id: tenantId }, orderBy: { name: 'asc' } }),
+      prisma.draft.findMany({ where: { tenant_id: tenantId } }),
+    ]);
+
+    let transactions = [];
+    let stockTransactions = [];
+    let supplierPayments = [];
+    if (includeHistory) {
+      [transactions, stockTransactions, supplierPayments] = await Promise.all([
+        prisma.transaction.findMany({
+          where: { tenant_id: tenantId },
+          include: { items: true, payments: true },
+          orderBy: { created_at: 'asc' }
+        }),
+        prisma.stockTransaction.findMany({
+          where: { tenant_id: tenantId },
+          include: { items: true },
+          orderBy: { date: 'asc' }
+        }),
+        prisma.supplierPayment.findMany({
+          where: { tenant_id: tenantId },
+          orderBy: { created_at: 'asc' }
+        })
+      ]);
+    }
+
+    // Hitung statistik gambar & Visual AI untuk header info
+    let imageCount = 0;
+    for (const p of products) {
+      if (p.image_url && String(p.image_url).trim().length > 0) imageCount++;
+      for (const v of (p.variants || [])) {
+        if (v.image_url && String(v.image_url).trim().length > 0) imageCount++;
+      }
+    }
+    let visualAiCount = 0;
+    const safeDrafts = drafts.filter(d => d.key !== 'ai_vision_config');
+    for (const d of safeDrafts) {
+      if (d.key === 'visual_ai_signatures') {
+        try {
+          const parsed = JSON.parse(d.value);
+          if (Array.isArray(parsed)) visualAiCount = parsed.length;
+        } catch {}
+      }
+    }
+
+    const backupPayload = {
+      format: 'POS_MART_FULL_BACKUP_V2',
+      exportedAt: new Date().toISOString(),
+      includeHistory,
+      stats: {
+        products: products.length,
+        images: imageCount,
+        visualAiSignatures: visualAiCount,
+        categories: categories.length,
+        customers: customers.length,
+        suppliers: suppliers.length,
+        transactions: transactions.length,
+        stockTransactions: stockTransactions.length,
+      },
+      tenant: tenant ? {
+        name: tenant.name,
+        tax_enabled: tenant.tax_enabled,
+        tax_rate: tenant.tax_rate,
+        rounding_unit: tenant.rounding_unit,
+        invoice_header: tenant.invoice_header,
+        invoice_footer: tenant.invoice_footer,
+        app_logo: tenant.app_logo,
+      } : null,
+      categories,
+      products,
+      customers,
+      suppliers,
+      drafts: safeDrafts.map(d => ({ key: d.key, value: d.value })),
+      transactions,
+      stockTransactions,
+      supplierPayments,
+    };
+
+    const jsonBuf = Buffer.from(JSON.stringify(backupPayload), 'utf8');
+    const gzBuf = zlib.gzipSync(jsonBuf, { level: 6 });
+
+    const safeStore = String(tenant?.name || 'POS_Mart').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const dateStr = new Date().toISOString().split('T')[0];
+    const filename = `${safeStore}_FullBackup_${dateStr}.posbackup.gz`;
+
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Backup-Products', String(products.length));
+    res.setHeader('X-Backup-Images', String(imageCount));
+    res.setHeader('X-Backup-VisualAI', String(visualAiCount));
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Backup-Products, X-Backup-Images, X-Backup-VisualAI');
+    res.send(gzBuf);
+  } catch (err) {
+    console.error('[Backup Full] Error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/backup/restore', express.raw({ type: '*/*', limit: '150mb' }), async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const restoreHistory = req.query.restoreHistory !== 'false';
+    let rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+    if (!rawBuf || rawBuf.length === 0) {
+      return res.status(400).json({ error: 'File backup kosong.' });
+    }
+
+    // Deteksi otomatis file gzip (magic bytes 0x1f 0x8b) atau JSON mentah
+    let jsonStr = '';
+    if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
+      jsonStr = zlib.gunzipSync(rawBuf).toString('utf8');
+    } else {
+      jsonStr = rawBuf.toString('utf8');
+    }
+
+    const backup = JSON.parse(jsonStr);
+    if (!backup || backup.format !== 'POS_MART_FULL_BACKUP_V2' || !Array.isArray(backup.products)) {
+      return res.status(400).json({ error: 'Format file backup tidak valid. Gunakan file .posbackup.gz hasil Backup Penuh.' });
+    }
+
+    const stats = {
+      categories: 0,
+      productsCreated: 0,
+      productsUpdated: 0,
+      imagesRestored: 0,
+      variantsRestored: 0,
+      customers: 0,
+      suppliers: 0,
+      visualAiRestored: 0,
+      bundlesRestored: 0,
+      transactionsRestored: 0,
+      stockTransactionsRestored: 0,
+    };
+
+    // 1. Restore pengaturan toko & logo (TANPA menimpa lisensi PC tujuan)
+    if (backup.tenant) {
+      await prisma.tenant.update({
+        where: { id: tenantId },
+        data: {
+          name: backup.tenant.name || undefined,
+          tax_enabled: typeof backup.tenant.tax_enabled === 'boolean' ? backup.tenant.tax_enabled : undefined,
+          tax_rate: typeof backup.tenant.tax_rate === 'number' ? backup.tenant.tax_rate : undefined,
+          rounding_unit: typeof backup.tenant.rounding_unit === 'number' ? backup.tenant.rounding_unit : undefined,
+          invoice_header: backup.tenant.invoice_header ?? undefined,
+          invoice_footer: backup.tenant.invoice_footer ?? undefined,
+          app_logo: backup.tenant.app_logo ?? undefined,
+        }
+      });
+    }
+
+    // 2. Restore kategori (petakan oldCatId -> newCatId)
+    const catIdMap = new Map();
+    const existingCats = await prisma.category.findMany({ where: { tenant_id: tenantId } });
+    const catByName = new Map(existingCats.map(c => [c.name.trim().toLowerCase(), c.id]));
+    for (const c of (backup.categories || [])) {
+      const key = String(c.name || '').trim().toLowerCase();
+      if (!key) continue;
+      if (catByName.has(key)) {
+        catIdMap.set(c.id, catByName.get(key));
+      } else {
+        const created = await prisma.category.create({
+          data: { tenant_id: tenantId, name: String(c.name).trim() }
+        });
+        catByName.set(key, created.id);
+        catIdMap.set(c.id, created.id);
+        stats.categories++;
+      }
+    }
+
+    // 3. Restore produk + seluruh foto (image_url) + varian (petakan oldProdId -> newProdId)
+    const prodIdMap = new Map();
+    const existingProducts = await prisma.product.findMany({
+      where: { tenant_id: tenantId, deleted_at: null },
+      include: { variants: true }
+    });
+    const bySku = new Map();
+    const byBarcode = new Map();
+    const byName = new Map();
+    for (const ep of existingProducts) {
+      if (ep.sku) bySku.set(ep.sku.trim().toLowerCase(), ep);
+      if (ep.barcode) byBarcode.set(ep.barcode.trim().toLowerCase(), ep);
+      if (ep.retail_barcode) byBarcode.set(ep.retail_barcode.trim().toLowerCase(), ep);
+      if (ep.name) byName.set(ep.name.trim().toLowerCase(), ep);
+    }
+
+    for (const p of (backup.products || [])) {
+      const mappedCatId = p.category_id ? (catIdMap.get(p.category_id) || null) : null;
+      const skuKey = p.sku ? String(p.sku).trim().toLowerCase() : '';
+      const bcKey = (p.retail_barcode || p.barcode) ? String(p.retail_barcode || p.barcode).trim().toLowerCase() : '';
+      const nameKey = p.name ? String(p.name).trim().toLowerCase() : '';
+
+      const match = (skuKey && bySku.get(skuKey)) || (bcKey && byBarcode.get(bcKey)) || (nameKey && byName.get(nameKey)) || null;
+      const productData = {
+        sku: p.sku ?? null,
+        barcode: p.barcode ?? null,
+        retail_barcode: p.retail_barcode ?? null,
+        box_barcode: p.box_barcode ?? null,
+        box_capacity: Number(p.box_capacity ?? 1) || 1,
+        box_price: Number(p.box_price ?? 0) || 0,
+        box_purchase_price: Number(p.box_purchase_price ?? 0) || 0,
+        mid_unit_name: p.mid_unit_name ?? null,
+        mid_barcode: p.mid_barcode ?? null,
+        mid_capacity: Number(p.mid_capacity ?? 0) || 0,
+        mid_price: Number(p.mid_price ?? 0) || 0,
+        name: String(p.name || 'Produk'),
+        category_id: mappedCatId,
+        purchase_price: Number(p.purchase_price ?? 0) || 0,
+        selling_price: Number(p.selling_price ?? 0) || 0,
+        wholesale_price: Number(p.wholesale_price ?? 0) || 0,
+        min_wholesale_qty: Number(p.min_wholesale_qty ?? 0) || 0,
+        stock: Number(p.stock ?? 0) || 0,
+        min_stock: Number(p.min_stock ?? 0) || 0,
+        unit: p.unit || 'Pcs',
+        image_url: p.image_url ?? null,
+        is_active: p.is_active !== false,
+      };
+      if (p.image_url && String(p.image_url).trim().length > 0) stats.imagesRestored++;
+
+      let targetProdId = '';
+      if (match) {
+        await prisma.product.update({ where: { id: match.id }, data: productData });
+        targetProdId = match.id;
+        stats.productsUpdated++;
+      } else {
+        const created = await prisma.product.create({
+          data: { tenant_id: tenantId, ...productData }
+        });
+        targetProdId = created.id;
+        byName.set(nameKey, created);
+        stats.productsCreated++;
+      }
+      prodIdMap.set(p.id, targetProdId);
+
+      // Restore varian produk (+ foto varian)
+      if (Array.isArray(p.variants) && p.variants.length > 0) {
+        const existingVars = await prisma.productVariant.findMany({ where: { product_id: targetProdId } });
+        const varByName = new Map(existingVars.map(v => [v.name.trim().toLowerCase(), v]));
+        for (const v of p.variants) {
+          const vKey = String(v.name || '').trim().toLowerCase();
+          if (!vKey) continue;
+          const vData = {
+            name: String(v.name).trim(),
+            barcode: v.barcode ?? null,
+            sku: v.sku ?? null,
+            image_url: v.image_url ?? null,
+            stock: Number(v.stock ?? 0) || 0,
+            purchase_price: v.purchase_price !== undefined && v.purchase_price !== null ? Number(v.purchase_price) : null,
+            selling_price: v.selling_price !== undefined && v.selling_price !== null ? Number(v.selling_price) : null,
+            wholesale_price: v.wholesale_price !== undefined && v.wholesale_price !== null ? Number(v.wholesale_price) : null,
+            min_wholesale_qty: Number(v.min_wholesale_qty ?? 0) || 0,
+          };
+          if (v.image_url && String(v.image_url).trim().length > 0) stats.imagesRestored++;
+          const exV = varByName.get(vKey);
+          if (exV) {
+            await prisma.productVariant.update({ where: { id: exV.id }, data: vData });
+          } else {
+            await prisma.productVariant.create({
+              data: { tenant_id: tenantId, product_id: targetProdId, ...vData }
+            });
+          }
+          stats.variantsRestored++;
+        }
+      }
+    }
+
+    // 4. Restore customers & suppliers
+    const custIdMap = new Map();
+    const existingCusts = await prisma.customer.findMany({ where: { tenant_id: tenantId } });
+    const custByName = new Map(existingCusts.map(c => [c.name.trim().toLowerCase(), c.id]));
+    for (const c of (backup.customers || [])) {
+      const k = String(c.name || '').trim().toLowerCase();
+      if (!k) continue;
+      if (custByName.has(k)) {
+        custIdMap.set(c.id, custByName.get(k));
+      } else {
+        const created = await prisma.customer.create({
+          data: { tenant_id: tenantId, name: String(c.name).trim(), phone: c.phone ?? null, address: c.address ?? null }
+        });
+        custByName.set(k, created.id);
+        custIdMap.set(c.id, created.id);
+        stats.customers++;
+      }
+    }
+
+    const supIdMap = new Map();
+    const existingSups = await prisma.supplier.findMany({ where: { tenant_id: tenantId } });
+    const supByName = new Map(existingSups.map(s => [s.name.trim().toLowerCase(), s.id]));
+    for (const s of (backup.suppliers || [])) {
+      const k = String(s.name || '').trim().toLowerCase();
+      if (!k) continue;
+      if (supByName.has(k)) {
+        supIdMap.set(s.id, supByName.get(k));
+      } else {
+        const created = await prisma.supplier.create({
+          data: {
+            tenant_id: tenantId,
+            name: String(s.name).trim(),
+            contact: s.contact ?? null,
+            phone: s.phone ?? null,
+            payment_term_days: Number(s.payment_term_days ?? 0) || 0,
+            payable: Number(s.payable ?? 0) || 0,
+          }
+        });
+        supByName.set(k, created.id);
+        supIdMap.set(s.id, created.id);
+        stats.suppliers++;
+      }
+    }
+
+    // 5. Restore drafts (Visual AI Signatures, Paket Bundle, Expiry Dates, Aturan Apriori) dengan remapping ID produk otomatis!
+    const remapPid = (id) => prodIdMap.get(id) || id;
+    for (const d of (backup.drafts || [])) {
+      if (!d || !d.key || d.key === 'ai_vision_config') continue;
+      let nextVal = d.value;
+      try {
+        if (d.key === 'visual_ai_signatures') {
+          const arr = JSON.parse(d.value);
+          if (Array.isArray(arr)) {
+            const remapped = arr.map(sig => ({ ...sig, productId: remapPid(sig.productId) }));
+            nextVal = JSON.stringify(remapped);
+            stats.visualAiRestored = remapped.length;
+          }
+        } else if (d.key === 'product_bundles') {
+          const arr = JSON.parse(d.value);
+          if (Array.isArray(arr)) {
+            const remapped = arr.map(b => ({
+              ...b,
+              items: Array.isArray(b.items) ? b.items.map(it => ({ ...it, productId: remapPid(it.productId) })) : []
+            }));
+            nextVal = JSON.stringify(remapped);
+            stats.bundlesRestored = remapped.length;
+          }
+        } else if (d.key === 'product_expiry_dates') {
+          const obj = JSON.parse(d.value);
+          if (obj && typeof obj === 'object') {
+            const remapped = {};
+            for (const [pid, dt] of Object.entries(obj)) remapped[remapPid(pid)] = dt;
+            nextVal = JSON.stringify(remapped);
+          }
+        } else if (d.key === 'apriori_published_rules') {
+          const cfg = JSON.parse(d.value);
+          if (cfg && Array.isArray(cfg.rules)) {
+            cfg.rules = cfg.rules.map(r => ({
+              ...r,
+              antecedent: Array.isArray(r.antecedent) ? r.antecedent.map(remapPid) : [],
+              consequent: Array.isArray(r.consequent) ? r.consequent.map(remapPid) : [],
+            }));
+            nextVal = JSON.stringify(cfg);
+          }
+        }
+      } catch {}
+
+      await prisma.draft.upsert({
+        where: { tenant_id_key: { tenant_id: tenantId, key: d.key } },
+        update: { value: nextVal },
+        create: { tenant_id: tenantId, key: d.key, value: nextVal }
+      });
+    }
+
+    // 6. Opsional: Restore Riwayat Transaksi & Mutasi (skip duplikat receipt_number / document_no)
+    if (restoreHistory && Array.isArray(backup.transactions) && backup.transactions.length > 0) {
+      const existingReceipts = new Set(
+        (await prisma.transaction.findMany({ where: { tenant_id: tenantId }, select: { receipt_number: true } }))
+          .map(t => t.receipt_number)
+      );
+      for (const tx of backup.transactions) {
+        if (!tx.receipt_number || existingReceipts.has(tx.receipt_number)) continue;
+        const validItems = (tx.items || [])
+          .map(it => ({ ...it, product_id: prodIdMap.get(it.product_id) }))
+          .filter(it => Boolean(it.product_id));
+        if (validItems.length === 0) continue;
+        await prisma.transaction.create({
+          data: {
+            tenant_id: tenantId,
+            cashier_id: tx.cashier_id || 'restored',
+            cashier_name: tx.cashier_name || 'Kasir',
+            receipt_number: tx.receipt_number,
+            total_amount: Number(tx.total_amount || 0),
+            payment_method: tx.payment_method || 'TUNAI',
+            customer_id: tx.customer_id ? (custIdMap.get(tx.customer_id) || null) : null,
+            customer_name: tx.customer_name || null,
+            created_at: tx.created_at ? new Date(tx.created_at) : new Date(),
+            status: tx.status || 'COMPLETED',
+            payment_status: tx.payment_status || 'PAID',
+            paid_amount: Number(tx.paid_amount || 0),
+            due_date: tx.due_date ? new Date(tx.due_date) : null,
+            notes: tx.notes || null,
+            items: {
+              create: validItems.map(it => ({
+                product_id: it.product_id,
+                quantity: Number(it.quantity || 1),
+                price_at_time: Number(it.price_at_time || 0),
+                subtotal: Number(it.subtotal || 0),
+                variant_name: it.variant_name || null,
+                original_price: it.original_price ?? null,
+                is_custom_price: Boolean(it.is_custom_price),
+                custom_price_note: it.custom_price_note || null,
+                tier_type: it.tier_type || null,
+                tier_unit: it.tier_unit || null,
+                tier_multiplier: Number(it.tier_multiplier || 1),
+              }))
+            }
+          }
+        });
+        existingReceipts.add(tx.receipt_number);
+        stats.transactionsRestored++;
+      }
+    }
+
+    if (restoreHistory && Array.isArray(backup.stockTransactions) && backup.stockTransactions.length > 0) {
+      const existingDocs = new Set(
+        (await prisma.stockTransaction.findMany({ where: { tenant_id: tenantId }, select: { document_no: true } }))
+          .map(d => d.document_no)
+      );
+      for (const st of backup.stockTransactions) {
+        if (!st.document_no || existingDocs.has(st.document_no)) continue;
+        const validItems = (st.items || [])
+          .map(it => ({ ...it, product_id: prodIdMap.get(it.product_id) }))
+          .filter(it => Boolean(it.product_id));
+        if (validItems.length === 0) continue;
+        await prisma.stockTransaction.create({
+          data: {
+            tenant_id: tenantId,
+            type: st.type || 'IN',
+            date: st.date ? new Date(st.date) : new Date(),
+            document_no: st.document_no,
+            supplier_id: st.supplier_id ? (supIdMap.get(st.supplier_id) || null) : null,
+            employee_id: st.employee_id || 'restored',
+            total_value: Number(st.total_value || 0),
+            note: st.note || null,
+            customer_id: st.customer_id ? (custIdMap.get(st.customer_id) || null) : null,
+            customer_name: st.customer_name || null,
+            on_credit: Boolean(st.on_credit),
+            items: {
+              create: validItems.map(it => ({
+                product_id: it.product_id,
+                qty: Number(it.qty || 0),
+                batch_no: it.batch_no || null,
+                expiry_date: it.expiry_date || null,
+                purchase_price: Number(it.purchase_price || 0),
+                subtotal: Number(it.subtotal || 0),
+                variant_name: it.variant_name || null,
+              }))
+            }
+          }
+        });
+        existingDocs.add(st.document_no);
+        stats.stockTransactionsRestored++;
+      }
+    }
+
+    if (typeof invalidateTenantCache === 'function') invalidateTenantCache(tenantId);
+    notifyTenant(tenantId, 'all');
+
+    res.json({ success: true, message: 'Restore Backup Penuh (+ Gambar & Visual AI) berhasil!', stats });
+  } catch (err) {
+    console.error('[Backup Restore] Error:', err);
+    res.status(500).json({ error: 'Gagal memulihkan backup: ' + err.message });
+  }
+});
+
+// ==========================================
 // ENDPOINTS EXPORT & IMPORT DATA (EXCEL)
 // ==========================================
 app.get('/api/saas/export/all', async (req, res) => {
@@ -3233,8 +3712,15 @@ app.get('/api/analytics/association', async (req, res) => {
     const minOccurrences = Math.max(1, Number(req.query.minOccurrences ?? 2));
     const useTimeDecay = req.query.useTimeDecay === 'true';
 
+    const startDateParam = req.query.startDate ? String(req.query.startDate).trim() : '';
+    const endDateParam = req.query.endDate ? String(req.query.endDate).trim() : '';
+
     const whereTx = { tenant_id: req.tenantId };
-    if (daysParam === '30' || daysParam === '7') {
+    if (startDateParam || endDateParam) {
+      whereTx.created_at = {};
+      if (startDateParam) whereTx.created_at.gte = new Date(`${startDateParam}T00:00:00.000Z`);
+      if (endDateParam) whereTx.created_at.lte = new Date(`${endDateParam}T23:59:59.999Z`);
+    } else if (daysParam === '30' || daysParam === '7') {
       const days = Number(daysParam);
       whereTx.created_at = { gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
     }
@@ -3276,15 +3762,70 @@ app.get('/api/analytics/association', async (req, res) => {
     };
 
     const apriori = runAprioriServer(transactions, minSupport, minConfidence, productNameMap, opts);
-    const fpGrowth = runFPGrowthServer(transactions, minSupport, minConfidence, productNameMap, { ...opts, onlyPositiveLift: true });
 
     res.json({
       source: 'server-postgresql-prisma',
       apriori,
-      fpGrowth,
       publishedConfig: publishedDraft ? JSON.parse(publishedDraft.value) : null,
       adoptionStats: adoptionDraft ? JSON.parse(adoptionDraft.value) : { addedCount: 0, checkedOutCount: 0 }
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Pengujian Penentuan Parameter (Min. Support 2%-10% x Min. Confidence 30%-70%) langsung dari PostgreSQL
+app.get('/api/analytics/association/tuning', async (req, res) => {
+  try {
+    const daysParam = String(req.query.days ?? 'all');
+    const startDateParam = req.query.startDate ? String(req.query.startDate).trim() : '';
+    const endDateParam = req.query.endDate ? String(req.query.endDate).trim() : '';
+    const minOccurrences = Math.max(1, Number(req.query.minOccurrences ?? 2));
+    const useTimeDecay = req.query.useTimeDecay === 'true';
+    const evalK = [1, 3, 5].includes(Number(req.query.evalK)) ? Number(req.query.evalK) : 3;
+
+    const whereTx = { tenant_id: req.tenantId };
+    if (startDateParam || endDateParam) {
+      whereTx.created_at = {};
+      if (startDateParam) whereTx.created_at.gte = new Date(`${startDateParam}T00:00:00.000Z`);
+      if (endDateParam) whereTx.created_at.lte = new Date(`${endDateParam}T23:59:59.999Z`);
+    } else if (daysParam === '30' || daysParam === '7') {
+      const days = Number(daysParam);
+      whereTx.created_at = { gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
+    }
+
+    const [transactions, products] = await Promise.all([
+      prisma.transaction.findMany({
+        where: whereTx,
+        include: { items: { include: { product: { select: { id: true, name: true } } } } },
+        orderBy: { created_at: 'asc' }
+      }),
+      prisma.product.findMany({
+        where: { tenant_id: req.tenantId, deleted_at: null },
+        select: { id: true, name: true }
+      })
+    ]);
+
+    const productNameMap = {};
+    for (const p of products) productNameMap[p.id] = p.name;
+
+    const rows = runParameterTuningSweepServer(
+      transactions,
+      [2, 3, 5, 8, 10],
+      [30, 50, 70],
+      productNameMap,
+      {
+        excludeSingleItem: true,
+        onlyPositiveLift: true,
+        splitMode: 'chronological_80_20',
+        minSupportCountOverride: minOccurrences,
+        useTimeDecay,
+        recencyHalfLifeDays: 30,
+      },
+      evalK
+    );
+
+    res.json({ source: 'server-postgresql-prisma', evalK, rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3320,6 +3861,51 @@ app.post('/api/analytics/association/publish', async (req, res) => {
       update: { value: JSON.stringify(config) },
       create: { tenant_id: req.tenantId, key: 'apriori_published_rules', value: JSON.stringify(config) }
     });
+
+    // Simpan juga ke tabel relasional apriori_runs & association_rules (Tabel III.5 Proposal TA) secara aman
+    try {
+      if (prisma.aprioriRun && prisma.associationRule) {
+        const run = await prisma.aprioriRun.create({
+          data: {
+            tenant_id: req.tenantId,
+            min_support: Number(config.minSupportPct || 3) / 100,
+            min_confidence: Number(config.minConfidencePct || 30) / 100,
+            min_lift: 1.0,
+            train_count: Number(config.analyzedTransactions || 0),
+            test_count: Number(config.testTransactions || 0),
+            eval_k: Number(config.evalK || 3),
+            hit_rate_k: Number(config.hitRateK || 0),
+            precision_k: Number(config.precisionK || 0),
+            recall_k: Number(config.recallK || 0),
+            f1_score_k: Number(config.f1ScoreK || 0),
+            cutoff_start: config.startDate ? new Date(`${config.startDate}T00:00:00.000Z`) : null,
+            cutoff_end: config.endDate ? new Date(`${config.endDate}T23:59:59.999Z`) : null,
+          }
+        });
+        // Nonaktifkan aturan lama tenant ini, lalu simpan aturan baru
+        await prisma.associationRule.updateMany({
+          where: { tenant_id: req.tenantId, is_active_pos: true },
+          data: { is_active_pos: false }
+        });
+        if (config.rules.length > 0) {
+          await prisma.associationRule.createMany({
+            data: config.rules.map(r => ({
+              run_id: run.id,
+              tenant_id: req.tenantId,
+              antecedent_ids: JSON.stringify(r.antecedent || []),
+              consequent_id: String((r.consequent && r.consequent[0]) || ''),
+              support: Number(r.support || 0),
+              confidence: Number(r.confidence || 0),
+              lift_ratio: Number(r.lift || 0),
+              test_hit_count: Number(r.testMatchCount || 0),
+              is_active_pos: true,
+            }))
+          });
+        }
+      }
+    } catch (dbErr) {
+      console.warn('[Apriori] Relational table persist skipped (schema not pushed yet):', dbErr.message);
+    }
 
     const io = getIo();
     if (io) {

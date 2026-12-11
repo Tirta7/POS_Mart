@@ -190,6 +190,11 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
       : Math.round(stock * effectiveUnitCost);
     const totalJualVal = Math.round(stock * sellPrice);
 
+    const rawImg = String(p.imageUrl || p.image_url || '').trim();
+    const isBase64Img = rawImg.startsWith('data:image');
+    const photoStatus = !rawImg ? 'Belum Ada' : (isBase64Img ? 'Foto Kamera/Upload (Backup via .posbackup.gz)' : 'URL Gambar');
+    const photoUrlExport = (!isBase64Img && rawImg.length <= 2000) ? rawImg : '';
+
     return {
       'No': idx + 1,
       'ID Produk': p.id ? String(p.id) : '',
@@ -221,12 +226,15 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
       'Min. Stok (Alert Tipis)': minStock,
       'Status Stok': status,
       'Status Katalog': catalogStatus,
+      'Status Foto': photoStatus,
+      'Tautan Foto (URL)': photoUrlExport,
+      'Grup Apriori': p.aprioriGroupName || p.apriori_group_name || '',
       'Daftar Varian': variantSummary
     };
   });
 
   const wsProducts = XLSX.utils.json_to_sheet(productRows);
-  setSheetCols(wsProducts, [6, 20, 32, 18, 18, 22, 22, 14, 16, 22, 16, 16, 18, 18, 20, 20, 18, 20, 16, 18, 22, 22, 16, 16, 16, 22, 22, 16, 14, 14, 25]);
+  setSheetCols(wsProducts, [6, 20, 32, 18, 18, 22, 22, 14, 16, 22, 16, 16, 18, 18, 20, 20, 18, 20, 16, 18, 22, 22, 16, 16, 16, 22, 22, 16, 14, 14, 24, 34, 20, 25]);
   ensureTextColumns(wsProducts, ['ID Produk', 'SKU / Kode Rak', 'Barcode Dus (Karton)', 'Barcode Eceran (Satuan)', 'Barcode Satuan Menengah']);
   XLSX.utils.book_append_sheet(wb, wsProducts, 'Manajemen Stok');
 

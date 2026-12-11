@@ -78,6 +78,53 @@ export interface AprioriOptions {
   recencyHalfLifeDays?: number;
 }
 
+export interface TopKMetrics {
+  k: number;
+  totalTestBaskets: number;
+  triggeredBaskets: number;
+  hitBaskets: number;
+  hitRate: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  coverage: number;
+}
+
+export interface TestReceiptEvalDetail {
+  receiptIndex: number;
+  queryItems: string[];
+  queryNames: string[];
+  targetItems: string[];
+  targetNames: string[];
+  recommendedItems: string[];
+  recommendedNames: string[];
+  hitItemsAt3: string[];
+  hitNamesAt3: string[];
+  isHitAt3: boolean;
+  precisionAt3: number;
+  recallAt3: number;
+}
+
+export interface TopKEvaluationSummary {
+  totalTestBaskets: number;
+  triggeredBaskets: number;
+  byK: Record<number, TopKMetrics>;
+  receiptDetails: TestReceiptEvalDetail[];
+}
+
+export interface ParameterTuningRow {
+  minSupportPct: number;
+  minConfidencePct: number;
+  frequentItemsetsCount: number;
+  validRulesCount: number;
+  maxLift: number;
+  triggeredTestBaskets: number;
+  hitRate: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+}
+
 export interface AprioriAnalysisResult {
   algorithm: 'APRIORI' | 'FP_GROWTH';
   totalTransactions: number;
@@ -94,6 +141,7 @@ export interface AprioriAnalysisResult {
   allFrequentItemsets: FrequentItemset[];
   rules: AssociationRule[];
   topRecommendations: AssociationRule[];
+  testEvaluation?: TopKEvaluationSummary;
 }
 
 export interface BenchmarkComparisonResult {
@@ -114,6 +162,14 @@ export interface PublishedAprioriConfig {
   splitMode: 'all' | 'chronological_80_20';
   publishedAt: string;
   analyzedTransactions: number;
+  testTransactions?: number;
+  evalK?: number;
+  hitRateK?: number;
+  precisionK?: number;
+  recallK?: number;
+  f1ScoreK?: number;
+  startDate?: string;
+  endDate?: string;
   syncedFromServer?: boolean;
   rules: AssociationRule[];
 }
@@ -647,6 +703,7 @@ export function runApriori(
     attachTestValidation(rules, testBaskets);
   }
 
+  const testEvaluation = evaluateTopKOnTestBaskets(rules, testBaskets, nameLookup, [1, 3, 5]);
   const allFrequentItemsets = frequentItemsetsByK.flatMap(g => g.itemsets);
 
   return {
@@ -662,7 +719,162 @@ export function runApriori(
     allFrequentItemsets,
     rules,
     topRecommendations: rules.filter(r => r.lift > 1.0).slice(0, 10),
+    testEvaluation,
   };
+}
+
+/**
+ * Evaluasi Kinerja Rekomendasi Top-K pada 20% Data Uji Kronologis (Persamaan II.4 - II.7):
+ * Menghitung Hit Rate@K, Precision@K, Recall@K, dan F1-Score@K.
+ */
+export function evaluateTopKOnTestBaskets(
+  rules: AssociationRule[],
+  testBaskets: string[][],
+  nameLookup: Record<string, string> = {},
+  kValues: number[] = [1, 3, 5]
+): TopKEvaluationSummary {
+  const validRules = (rules || []).filter(r => r.lift > 1.0);
+  const totalTestBaskets = (testBaskets || []).length;
+  const byK: Record<number, TopKMetrics> = {};
+  for (const K of kValues) {
+    byK[K] = {
+      k: K,
+      totalTestBaskets,
+      triggeredBaskets: 0,
+      hitBaskets: 0,
+      hitRate: 0,
+      precision: 0,
+      recall: 0,
+      f1Score: 0,
+      coverage: 0,
+    };
+  }
+  const receiptDetails: TestReceiptEvalDetail[] = [];
+  if (totalTestBaskets === 0 || validRules.length === 0) {
+    return { totalTestBaskets, triggeredBaskets: 0, byK, receiptDetails };
+  }
+
+  const maxK = Math.max(...kValues);
+  for (let idx = 0; idx < testBaskets.length; idx++) {
+    const basket = Array.from(new Set(testBaskets[idx]));
+    if (basket.length < 2) continue;
+    const basketSet = new Set(basket);
+
+    const matchingRules = validRules.filter(
+      r => r.antecedent.length > 0 && r.antecedent.length < basket.length && r.antecedent.every(a => basketSet.has(a))
+    );
+    if (matchingRules.length === 0) continue;
+
+    const bestAnchorRule = [...matchingRules].sort((a, b) => (b.confidence - a.confidence) || (b.lift - a.lift))[0];
+    const querySet = new Set(bestAnchorRule.antecedent);
+    const targetItems = basket.filter(item => !querySet.has(item));
+    if (targetItems.length === 0) continue;
+    const targetSet = new Set(targetItems);
+
+    const scoreMap = new Map<string, { id: string; confidence: number; lift: number }>();
+    for (const r of validRules) {
+      if (r.antecedent.every(a => querySet.has(a))) {
+        for (const c of r.consequent) {
+          if (querySet.has(c)) continue;
+          const prev = scoreMap.get(c);
+          if (!prev || r.confidence > prev.confidence || (r.confidence === prev.confidence && r.lift > prev.lift)) {
+            scoreMap.set(c, { id: c, confidence: r.confidence, lift: r.lift });
+          }
+        }
+      }
+    }
+    if (scoreMap.size === 0) continue;
+
+    const rankedRecs = Array.from(scoreMap.values())
+      .sort((a, b) => (b.confidence - a.confidence) || (b.lift - a.lift))
+      .map(x => x.id);
+
+    for (const K of kValues) {
+      const topK = rankedRecs.slice(0, K);
+      const hits = topK.filter(id => targetSet.has(id));
+      const stat = byK[K];
+      stat.triggeredBaskets += 1;
+      if (hits.length > 0) stat.hitBaskets += 1;
+      stat.precision += hits.length / K;
+      stat.recall += hits.length / targetItems.length;
+    }
+
+    const topMax = rankedRecs.slice(0, maxK);
+    const hitsAt3 = rankedRecs.slice(0, 3).filter(id => targetSet.has(id));
+    receiptDetails.push({
+      receiptIndex: idx + 1,
+      queryItems: Array.from(querySet),
+      queryNames: Array.from(querySet).map(id => nameLookup[id] || id),
+      targetItems,
+      targetNames: targetItems.map(id => nameLookup[id] || id),
+      recommendedItems: topMax,
+      recommendedNames: topMax.map(id => nameLookup[id] || id),
+      hitItemsAt3: hitsAt3,
+      hitNamesAt3: hitsAt3.map(id => nameLookup[id] || id),
+      isHitAt3: hitsAt3.length > 0,
+      precisionAt3: Number((hitsAt3.length / 3).toFixed(4)),
+      recallAt3: Number((hitsAt3.length / targetItems.length).toFixed(4)),
+    });
+  }
+
+  for (const K of kValues) {
+    const stat = byK[K];
+    if (stat.triggeredBaskets > 0) {
+      stat.hitRate = stat.hitBaskets / stat.triggeredBaskets;
+      stat.precision = stat.precision / stat.triggeredBaskets;
+      stat.recall = stat.recall / stat.triggeredBaskets;
+      stat.f1Score = (stat.precision + stat.recall) > 0
+        ? (2 * stat.precision * stat.recall) / (stat.precision + stat.recall)
+        : 0;
+      stat.coverage = stat.triggeredBaskets / totalTestBaskets;
+    }
+  }
+
+  return {
+    totalTestBaskets,
+    triggeredBaskets: byK[kValues[0]]?.triggeredBaskets || 0,
+    byK,
+    receiptDetails,
+  };
+}
+
+/**
+ * Pengujian Penentuan Parameter (Min. Support 2%–10% × Min. Confidence) & Evaluasi Top-K (Tabel III.2 & III.3)
+ */
+export function runParameterTuningSweep(
+  transactions: TransactionInput[],
+  supportPcts: number[] = [2, 3, 5, 8, 10],
+  confidencePcts: number[] = [30, 50, 70],
+  productNameMap: Record<string, string> = {},
+  options: AprioriOptions = {},
+  evalK: number = 3
+): ParameterTuningRow[] {
+  const rows: ParameterTuningRow[] = [];
+  for (const supPct of supportPcts) {
+    for (const confPct of confidencePcts) {
+      const res = runApriori(transactions, supPct / 100, confPct / 100, productNameMap, {
+        ...options,
+        onlyPositiveLift: true,
+        splitMode: 'chronological_80_20',
+      });
+      const validRules = res.rules.filter(r => r.lift > 1.0);
+      const maxLift = validRules.length > 0 ? Math.max(...validRules.map(r => r.lift)) : 0;
+      const m = res.testEvaluation?.byK?.[evalK];
+      rows.push({
+        minSupportPct: supPct,
+        minConfidencePct: confPct,
+        frequentItemsetsCount: res.allFrequentItemsets.length,
+        validRulesCount: validRules.length,
+        maxLift,
+        triggeredTestBaskets: m?.triggeredBaskets || 0,
+        hitRate: m?.hitRate || 0,
+        precision: m?.precision || 0,
+        recall: m?.recall || 0,
+        f1Score: m?.f1Score || 0,
+      });
+    }
+  }
+  return rows;
 }
 
 // =========================================================================
@@ -993,6 +1205,8 @@ export async function fetchServerAssociationAnalysis(params: {
   minSupport: number;
   minConfidence: number;
   days: string;
+  startDate?: string;
+  endDate?: string;
   splitMode: 'all' | 'chronological_80_20';
   onlyPositiveLift: boolean;
   minOccurrences: number;
@@ -1000,7 +1214,6 @@ export async function fetchServerAssociationAnalysis(params: {
 }): Promise<{
   source: string;
   apriori: AprioriAnalysisResult;
-  fpGrowth: AprioriAnalysisResult;
   publishedConfig: PublishedAprioriConfig | null;
   adoptionStats: AdoptionStats;
 } | null> {
@@ -1014,7 +1227,36 @@ export async function fetchServerAssociationAnalysis(params: {
       minOccurrences: String(params.minOccurrences),
       useTimeDecay: String(Boolean(params.useTimeDecay)),
     });
+    if (params.startDate) qs.set('startDate', params.startDate);
+    if (params.endDate) qs.set('endDate', params.endDate);
     const res = await fetch(`/api/analytics/association?${qs.toString()}`, {
+      headers: getApiHeaders(),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchServerParameterTuning(params: {
+  days: string;
+  startDate?: string;
+  endDate?: string;
+  minOccurrences: number;
+  useTimeDecay?: boolean;
+  evalK: number;
+}): Promise<{ source: string; evalK: number; rows: ParameterTuningRow[] } | null> {
+  try {
+    const qs = new URLSearchParams({
+      days: String(params.days),
+      minOccurrences: String(params.minOccurrences),
+      useTimeDecay: String(Boolean(params.useTimeDecay)),
+      evalK: String(params.evalK),
+    });
+    if (params.startDate) qs.set('startDate', params.startDate);
+    if (params.endDate) qs.set('endDate', params.endDate);
+    const res = await fetch(`/api/analytics/association/tuning?${qs.toString()}`, {
       headers: getApiHeaders(),
     });
     if (!res.ok) return null;

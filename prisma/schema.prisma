@@ -137,6 +137,8 @@ model Product {
   retail_barcode String?
   is_active      Boolean @default(true) // false = disembunyikan dari Kasir POS (mis. stok habis mendadak)
   deleted_at     DateTime? // soft delete: produk yang sudah punya riwayat tidak dihapus fisik agar laporan/invoice/mutasi tetap utuh
+  apriori_group_name String? // pengelompokan produk induk/varian untuk pra-pemrosesan Apriori
+  is_recommendable   Boolean @default(true) // apakah produk boleh muncul pada kartu rekomendasi kasir
 
   tenant               Tenant                 @relation(fields: [tenant_id], references: [id])
   category             Category?              @relation(fields: [category_id], references: [id])
@@ -306,5 +308,47 @@ model SalesReturnItem {
   product     Product     @relation(fields: [product_id], references: [id])
 
   @@map("sales_return_items")
+}
+
+model AprioriRun {
+  id             String    @id @default(uuid())
+  tenant_id      String
+  min_support    Float
+  min_confidence Float
+  min_lift       Float     @default(1.0)
+  train_count    Int       @default(0)
+  test_count     Int       @default(0)
+  eval_k         Int       @default(3)
+  hit_rate_k     Float     @default(0)
+  precision_k    Float     @default(0)
+  recall_k       Float     @default(0)
+  f1_score_k     Float     @default(0)
+  cutoff_start   DateTime?
+  cutoff_end     DateTime?
+  created_at     DateTime  @default(now())
+
+  rules AssociationRule[]
+
+  @@index([tenant_id, created_at])
+  @@map("apriori_runs")
+}
+
+model AssociationRule {
+  id             String  @id @default(uuid())
+  run_id         String
+  tenant_id      String
+  antecedent_ids String  // JSON array of product IDs
+  consequent_id  String
+  support        Float
+  confidence     Float
+  lift_ratio     Float
+  test_hit_count Int     @default(0)
+  is_active_pos  Boolean @default(true)
+
+  run AprioriRun @relation(fields: [run_id], references: [id], onDelete: Cascade)
+
+  @@index([tenant_id, is_active_pos])
+  @@index([run_id])
+  @@map("association_rules")
 }
 

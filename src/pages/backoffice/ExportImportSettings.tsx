@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   FileSpreadsheet, Download, Upload, CheckCircle2, AlertCircle, 
-  RefreshCw, ArrowDownCircle, ArrowUpCircle, Check
+  RefreshCw, ArrowDownCircle, ArrowUpCircle, Check, Database, Image as ImageIcon
 } from 'lucide-react';
 import { 
   exportMasterExcel, parseExcelFile, downloadExcelTemplate, 
@@ -16,6 +16,14 @@ export const ExportImportSettings: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportSuccessMsg, setExportSuccessMsg] = useState<string | null>(null);
 
+  // Full Backup & Restore (+ Gambar Produk, Varian, Visual AI, Bundle)
+  const [includeHistoryBackup, setIncludeHistoryBackup] = useState(true);
+  const [isBackingUpFull, setIsBackingUpFull] = useState(false);
+  const [fullBackupMsg, setFullBackupMsg] = useState<string | null>(null);
+  const [isRestoringFull, setIsRestoringFull] = useState(false);
+  const [restoreFullResult, setRestoreFullResult] = useState<any>(null);
+  const [restoreFullError, setRestoreFullError] = useState<string | null>(null);
+
   // Import states
   const [isParsing, setIsParsing] = useState(false);
   const [parsedData, setParsedData] = useState<ParsedImportData | null>(null);
@@ -28,6 +36,84 @@ export const ExportImportSettings: React.FC = () => {
   const { fetchCustomers } = useCustomerStore();
   const { fetchSuppliers } = useSupplierStore();
   const { fetchSales } = useSalesStore();
+
+  const handleDownloadFullBackup = async () => {
+    try {
+      setIsBackingUpFull(true);
+      setFullBackupMsg(null);
+      setRestoreFullError(null);
+      const res = await fetch(`/api/saas/backup/full?includeHistory=${includeHistoryBackup ? 'true' : 'false'}`, {
+        headers: { 'x-tenant-id': 'TID-DEMO-123' }
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: 'Gagal membuat backup penuh' }));
+        throw new Error(err.error || 'Gagal membuat backup penuh');
+      }
+      const prodCount = res.headers.get('X-Backup-Products') || '0';
+      const imgCount = res.headers.get('X-Backup-Images') || '0';
+      const aiCount = res.headers.get('X-Backup-VisualAI') || '0';
+      const disp = res.headers.get('Content-Disposition') || '';
+      const fnMatch = disp.match(/filename="([^"]+)"/);
+      const filename = fnMatch ? fnMatch[1] : `POS_FullBackup_${new Date().toISOString().split('T')[0]}.posbackup.gz`;
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      const sizeMB = (blob.size / (1024 * 1024)).toFixed(2);
+      setFullBackupMsg(`Backup Penuh "${filename}" (${sizeMB} MB) selesai! Berisi ${prodCount} produk, ${imgCount} foto produk/varian, dan ${aiCount} rekaman Visual AI.`);
+    } catch (err: any) {
+      setRestoreFullError('Gagal mengunduh Backup Penuh: ' + (err?.message || 'Error'));
+    } finally {
+      setIsBackingUpFull(false);
+    }
+  };
+
+  const handleRestoreFullBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    if (!confirm(`Pulihkan (Restore) Backup Penuh dari "${file.name}"?\n\nSemua produk, foto produk, varian, Visual AI, paket bundle, pelanggan, supplier, dan pengaturan toko akan disinkronkan ke PC ini (lisensi PC ini tetap aman).`)) {
+      return;
+    }
+    try {
+      setIsRestoringFull(true);
+      setRestoreFullError(null);
+      setRestoreFullResult(null);
+
+      const arrayBuf = await file.arrayBuffer();
+      const res = await fetch(`/api/saas/backup/restore?restoreHistory=${includeHistoryBackup ? 'true' : 'false'}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-tenant-id': 'TID-DEMO-123'
+        },
+        body: arrayBuf
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memulihkan backup');
+
+      setRestoreFullResult(data);
+      await Promise.all([
+        fetchProducts(),
+        fetchCategories(),
+        fetchCustomers(),
+        fetchSuppliers(),
+        fetchTransactions(),
+        fetchSales()
+      ]);
+    } catch (err: any) {
+      setRestoreFullError(err?.message || 'Gagal memulihkan file backup.');
+    } finally {
+      setIsRestoringFull(false);
+    }
+  };
 
   const handleExportAll = async () => {
     try {
@@ -127,8 +213,113 @@ export const ExportImportSettings: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      
-      {/* INTRO BANNER */}
+
+      {/* =====================================================================
+          BAGIAN 1: BACKUP & RESTORE PENUH (+ SEMUA FOTO PRODUK & VISUAL AI)
+          ===================================================================== */}
+      <div style={{
+        background: 'linear-gradient(135deg, #f8faff 0%, #f0f9ff 100%)',
+        border: '1.5px solid #bae6fd', borderRadius: '14px', padding: '18px 20px',
+        display: 'flex', flexDirection: 'column', gap: '14px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: '#0284c7', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Database size={24} />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                  Backup &amp; Restore Penuh (+ Semua Foto Produk, Varian &amp; Visual AI)
+                </h4>
+                <span style={{ background: '#dcfce7', color: '#166534', fontSize: '10.5px', fontWeight: 800, padding: '2px 8px', borderRadius: '999px' }}>
+                  Pindah PC Docker Otomatis
+                </span>
+              </div>
+              <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
+                Unduh 1 file arsip terkompresi (<code>.posbackup.gz</code>) berisi seluruh produk <b>beserta ratusan foto produk/varian, rekaman Visual AI, Paket Bundle, Expiry Date, Aturan Apriori, &amp; Pengaturan</b>. Unggah di PC client Docker lain agar semua gambar langsung muncul otomatis tanpa foto ulang.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700, color: '#334155', cursor: 'pointer', width: 'fit-content' }}>
+          <input
+            type="checkbox"
+            checked={includeHistoryBackup}
+            onChange={e => setIncludeHistoryBackup(e.target.checked)}
+            style={{ width: '16px', height: '16px', accentColor: '#0284c7' }}
+          />
+          <span>Sertakan Riwayat Transaksi Kasir &amp; Mutasi Stok saat Backup / Restore</span>
+        </label>
+
+        {fullBackupMsg && (
+          <div style={{ background: '#ecfdf5', border: '1px solid #86efac', borderRadius: '10px', padding: '11px 14px', display: 'flex', alignItems: 'center', gap: '10px', color: '#065f46', fontSize: '13px', fontWeight: 700 }}>
+            <CheckCircle2 size={18} color="#059669" />
+            <span>{fullBackupMsg}</span>
+          </div>
+        )}
+
+        {restoreFullResult && (
+          <div style={{ background: '#ecfdf5', border: '1px solid #86efac', borderRadius: '10px', padding: '12px 16px', color: '#065f46', fontSize: '13px' }}>
+            <div style={{ fontWeight: 800, marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <CheckCircle2 size={18} color="#059669" /> Restore Backup Penuh Berhasil!
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '12.5px', fontWeight: 600 }}>
+              <span>📦 {restoreFullResult.stats?.productsCreated || 0} Produk Baru / {restoreFullResult.stats?.productsUpdated || 0} Diperbarui</span>
+              <span>🖼️ {restoreFullResult.stats?.imagesRestored || 0} Foto Produk Dipulihkan</span>
+              <span>✨ {restoreFullResult.stats?.visualAiRestored || 0} Rekaman Visual AI</span>
+              <span>🎁 {restoreFullResult.stats?.bundlesRestored || 0} Paket Bundle</span>
+              {(restoreFullResult.stats?.transactionsRestored || 0) > 0 && (
+                <span>🧾 {restoreFullResult.stats.transactionsRestored} Nota Transaksi</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {restoreFullError && (
+          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '11px 14px', display: 'flex', alignItems: 'center', gap: '10px', color: '#991b1b', fontSize: '13px', fontWeight: 600 }}>
+            <AlertCircle size={18} color="#dc2626" />
+            <span>{restoreFullError}</span>
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+          <button
+            type="button"
+            disabled={isBackingUpFull}
+            onClick={handleDownloadFullBackup}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+              background: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '10px',
+              padding: '12px 16px', fontSize: '13.5px', fontWeight: 800, cursor: isBackingUpFull ? 'wait' : 'pointer',
+              opacity: isBackingUpFull ? 0.75 : 1, boxShadow: '0 2px 6px rgba(2,132,199,0.22)'
+            }}
+          >
+            {isBackingUpFull ? <RefreshCw size={16} className="animate-spin" /> : <ImageIcon size={16} />}
+            <span>{isBackingUpFull ? 'Mengemas Semua Foto & Data...' : 'DOWNLOAD BACKUP PENUH (.posbackup.gz)'}</span>
+          </button>
+
+          <label style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+            background: '#ffffff', color: '#0369a1', border: '2px dashed #38bdf8', borderRadius: '10px',
+            padding: '11px 16px', fontSize: '13.5px', fontWeight: 800, cursor: isRestoringFull ? 'wait' : 'pointer',
+            opacity: isRestoringFull ? 0.75 : 1
+          }}>
+            {isRestoringFull ? <RefreshCw size={16} className="animate-spin" /> : <Upload size={16} />}
+            <span>{isRestoringFull ? 'Memulihkan Data & Foto...' : 'RESTORE DARI FILE BACKUP (.posbackup.gz)'}</span>
+            <input
+              type="file"
+              accept=".gz,.posbackup,.json"
+              disabled={isRestoringFull}
+              onChange={handleRestoreFullBackup}
+              style={{ display: 'none' }}
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* INTRO BANNER EXCEL */}
       <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '16px 20px', display: 'flex', alignItems: 'center', gap: '16px' }}>
         <div style={{ width: '48px', height: '48px', borderRadius: '10px', background: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <FileSpreadsheet size={28} />

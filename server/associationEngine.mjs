@@ -380,6 +380,7 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
   );
   const executionTimeMs = Number((nowMs() - t0).toFixed(3));
   if (testBaskets.length > 0) attachTestValidation(rules, testBaskets);
+  const testEvaluation = evaluateTopKOnTestBaskets(rules, testBaskets, nameLookup, [1, 3, 5]);
 
   return {
     algorithm: 'APRIORI',
@@ -394,7 +395,165 @@ export function runAprioriServer(transactions, minSupport = 0.03, minConfidence 
     allFrequentItemsets: frequentItemsetsByK.flatMap(g => g.itemsets),
     rules,
     topRecommendations: rules.filter(r => r.lift > 1.0).slice(0, 10),
+    testEvaluation,
   };
+}
+
+/**
+ * Evaluasi Kinerja Rekomendasi pada 20% Data Uji Kronologis (Persamaan II.4 - II.7):
+ * Protokol basket-split / next-item evaluation:
+ * - Untuk setiap nota uji t dengan >= 2 item:
+ *   cari antecedent aturan valid (lift > 1) yang merupakan subset sejati dari t (X ⊂ t).
+ *   Kumpulkan rekomendasi consequent (tidak termasuk X), urutkan berdasarkan confidence & lift tertinggi,
+ *   ambil Top-K list L_t(K), lalu bandingkan terhadap item aktual sisa R_t = t \ X.
+ * - Hitung Hit Rate@K, Precision@K, Recall@K, dan F1-Score@K.
+ */
+export function evaluateTopKOnTestBaskets(rules, testBaskets, nameLookup = {}, kValues = [1, 3, 5]) {
+  const validRules = (rules || []).filter(r => r.lift > 1.0);
+  const totalTestBaskets = (testBaskets || []).length;
+  const byK = {};
+  for (const K of kValues) {
+    byK[K] = {
+      k: K,
+      totalTestBaskets,
+      triggeredBaskets: 0,
+      hitBaskets: 0,
+      hitRate: 0,
+      precision: 0,
+      recall: 0,
+      f1Score: 0,
+      coverage: 0,
+    };
+  }
+  const receiptDetails = [];
+  if (totalTestBaskets === 0 || validRules.length === 0) {
+    return { totalTestBaskets, triggeredBaskets: 0, byK, receiptDetails };
+  }
+
+  const maxK = Math.max(...kValues);
+  for (let idx = 0; idx < testBaskets.length; idx++) {
+    const basket = Array.from(new Set(testBaskets[idx]));
+    if (basket.length < 2) continue;
+    const basketSet = new Set(basket);
+
+    // Pilih antecedent aturan valid yang cocok dan merupakan subset sejati dari basket (menyisakan minimal 1 item target R_t)
+    const matchingRules = validRules.filter(
+      r => r.antecedent.length > 0 && r.antecedent.length < basket.length && r.antecedent.every(a => basketSet.has(a))
+    );
+    if (matchingRules.length === 0) continue;
+
+    // Pilih himpunan pemicu (query basket X) dari aturan terkuat yang terpicu (confidence lalu lift tertinggi)
+    const bestAnchorRule = [...matchingRules].sort((a, b) => (b.confidence - a.confidence) || (b.lift - a.lift))[0];
+    const querySet = new Set(bestAnchorRule.antecedent);
+    const targetItems = basket.filter(item => !querySet.has(item));
+    if (targetItems.length === 0) continue;
+    const targetSet = new Set(targetItems);
+
+    // Kumpulkan semua kandidat rekomendasi consequent dari seluruh aturan valid yang antecedent-nya terpenuhi oleh querySet
+    const scoreMap = new Map();
+    for (const r of validRules) {
+      if (r.antecedent.every(a => querySet.has(a))) {
+        for (const c of r.consequent) {
+          if (querySet.has(c)) continue;
+          const prev = scoreMap.get(c);
+          if (!prev || r.confidence > prev.confidence || (r.confidence === prev.confidence && r.lift > prev.lift)) {
+            scoreMap.set(c, { id: c, confidence: r.confidence, lift: r.lift });
+          }
+        }
+      }
+    }
+    if (scoreMap.size === 0) continue;
+
+    const rankedRecs = Array.from(scoreMap.values())
+      .sort((a, b) => (b.confidence - a.confidence) || (b.lift - a.lift))
+      .map(x => x.id);
+
+    for (const K of kValues) {
+      const topK = rankedRecs.slice(0, K);
+      const hits = topK.filter(id => targetSet.has(id));
+      const stat = byK[K];
+      stat.triggeredBaskets += 1;
+      if (hits.length > 0) stat.hitBaskets += 1;
+      stat.precision += hits.length / K;
+      stat.recall += hits.length / targetItems.length;
+    }
+
+    const topMax = rankedRecs.slice(0, maxK);
+    const hitsAt3 = rankedRecs.slice(0, 3).filter(id => targetSet.has(id));
+    receiptDetails.push({
+      receiptIndex: idx + 1,
+      queryItems: Array.from(querySet),
+      queryNames: Array.from(querySet).map(id => nameLookup[id] || id),
+      targetItems,
+      targetNames: targetItems.map(id => nameLookup[id] || id),
+      recommendedItems: topMax,
+      recommendedNames: topMax.map(id => nameLookup[id] || id),
+      hitItemsAt3: hitsAt3,
+      hitNamesAt3: hitsAt3.map(id => nameLookup[id] || id),
+      isHitAt3: hitsAt3.length > 0,
+      precisionAt3: Number((hitsAt3.length / 3).toFixed(4)),
+      recallAt3: Number((hitsAt3.length / targetItems.length).toFixed(4)),
+    });
+  }
+
+  for (const K of kValues) {
+    const stat = byK[K];
+    if (stat.triggeredBaskets > 0) {
+      stat.hitRate = stat.hitBaskets / stat.triggeredBaskets;
+      stat.precision = stat.precision / stat.triggeredBaskets;
+      stat.recall = stat.recall / stat.triggeredBaskets;
+      stat.f1Score = (stat.precision + stat.recall) > 0
+        ? (2 * stat.precision * stat.recall) / (stat.precision + stat.recall)
+        : 0;
+      stat.coverage = stat.triggeredBaskets / totalTestBaskets;
+    }
+  }
+
+  return {
+    totalTestBaskets,
+    triggeredBaskets: byK[kValues[0]]?.triggeredBaskets || 0,
+    byK,
+    receiptDetails,
+  };
+}
+
+/**
+ * Pengujian Penentuan Parameter (Min. Support 2%-10% x Min. Confidence 30%-70%) pada Server PostgreSQL
+ */
+export function runParameterTuningSweepServer(
+  transactions,
+  supportPcts = [2, 3, 5, 8, 10],
+  confidencePcts = [30, 50, 70],
+  productNameMap = {},
+  options = {},
+  evalK = 3
+) {
+  const rows = [];
+  for (const supPct of supportPcts) {
+    for (const confPct of confidencePcts) {
+      const res = runAprioriServer(transactions, supPct / 100, confPct / 100, productNameMap, {
+        ...options,
+        onlyPositiveLift: true,
+        splitMode: 'chronological_80_20',
+      });
+      const validRules = res.rules.filter(r => r.lift > 1.0);
+      const maxLift = validRules.length > 0 ? Math.max(...validRules.map(r => r.lift)) : 0;
+      const m = res.testEvaluation?.byK?.[evalK];
+      rows.push({
+        minSupportPct: supPct,
+        minConfidencePct: confPct,
+        frequentItemsetsCount: res.allFrequentItemsets.length,
+        validRulesCount: validRules.length,
+        maxLift,
+        triggeredTestBaskets: m?.triggeredBaskets || 0,
+        hitRate: m?.hitRate || 0,
+        precision: m?.precision || 0,
+        recall: m?.recall || 0,
+        f1Score: m?.f1Score || 0,
+      });
+    }
+  }
+  return rows;
 }
 
 class FPNode {

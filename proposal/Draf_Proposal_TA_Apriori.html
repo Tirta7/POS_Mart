@@ -16,9 +16,9 @@
   .logo { width: 3.6cm; height: 3.6cm; border: 1.5pt dashed #999; margin: 18pt auto; display: flex; align-items: center; justify-content: center; font-size: 9pt; color: #777; }
   h2.chapter { text-align: center; font-size: 14pt; font-weight: bold; margin: 0 0 18pt; line-height: 1.4; }
   h2.front { text-align: center; font-size: 13pt; font-weight: bold; margin: 0 0 14pt; }
-  h3 { font-size: 12pt; font-weight: bold; margin: 14pt 0 4pt; }
-  h4 { font-size: 12pt; font-weight: bold; margin: 10pt 0 4pt; }
-  p { margin: 0 0 6pt; text-indent: 1.25cm; orphans: 1; widows: 1; }
+  h3 { font-size: 12pt; font-weight: bold; margin: 14pt 0 4pt; page-break-after: avoid; break-after: avoid; }
+  h4 { font-size: 12pt; font-weight: bold; margin: 10pt 0 4pt; page-break-after: avoid; break-after: avoid; }
+  p { margin: 0 0 6pt; text-indent: 0; orphans: 1; widows: 1; }
   p.noindent, .abstract p { text-indent: 0; }
   .abstract { font-size: 12pt; line-height: 1.5; }
   ul, ol { margin: 0 0 6pt 0; padding-left: 1.4cm; }
@@ -34,12 +34,12 @@
   .fig-block { page-break-inside: avoid; break-inside: avoid; margin: 8pt 0 10pt; text-align: center; }
   .ui-shot { width: 94%; height: auto; border: 0.8pt solid #555; display: block; margin: 0 auto 4pt; }
   .caption-t b, .caption-g b { font-weight: bold; }
-  .eq { display: flex; justify-content: space-between; align-items: center; margin: 6pt 0 6pt 1.25cm; font-style: italic; }
+  .eq { display: flex; justify-content: space-between; align-items: center; margin: 6pt 0 6pt 0.8cm; font-style: italic; }
   .eq span:last-child { font-style: normal; }
   .todo { background: #fff2a8; padding: 0 2pt; }
   .verify { background: #ffd9d9; padding: 0 2pt; }
   .toc div { display: flex; }
-  .toc div span.fill { flex: 1; border-bottom: 1pt dotted #000; margin: 0 4pt 5pt; }
+  .toc div span.fill { flex: 1; border-bottom: 1.2pt dotted #000; margin: 0 5pt 4pt; }
   .toc .l2 { padding-left: 1cm; }
   .toc .l3 { padding-left: 2cm; }
   .ref p { text-indent: -1.25cm; padding-left: 1.25cm; text-align: justify; }
@@ -119,19 +119,19 @@
 <!-- ================= ABSTRAK ================= -->
 <div class="page abstract">
   <h2 class="front">ABSTRAK</h2>
-  <p>Toko <i>Velco Pro Shop</i> menyediakan produk perlengkapan biliar meliputi meja biliar, stik, bola dan aksesoris, serta tas stik. Meskipun penjualan telah tercatat digital pada aplikasi <i>point of sale</i> (POS) berbasis web, data transaksi tersebut baru dimanfaatkan sebatas laporan omzet, laba kotor, dan pemantauan stok. Padahal, produk perlengkapan biliar memiliki keterkaitan komplementer yang erat, seperti ujung stik dengan lem dan kapur, atau stik baru dengan sarung tangan dan tas pelindung. Ketergantungan penawaran pada ingatan kasir menyebabkan layanan tidak konsisten, peluang penjualan tambahan terlewat, dan penataan etalase belum berbasis pola belanja aktual.</p>
-  <p>Penelitian ini menerapkan penambangan aturan asosiasi menggunakan algoritma Apriori yang terintegrasi langsung ke aplikasi POS web <i>Velco Pro Shop</i>. Riwayat transaksi dipra-proses menjadi keranjang belanja, dibagi kronologis menjadi data latih (80%) dan data uji (20%), lalu dievaluasi menggunakan <i>support</i>, <i>confidence</i>, dan <i>lift ratio</i> (&gt; 1) untuk ditampilkan pada menu analitik pemilik toko serta rekomendasi otomatis di layar kasir.</p>
-  <p>Hasil yang diharapkan adalah aturan asosiasi valid untuk mendukung <i>cross-selling</i>, <i>bundling</i>, dan penataan etalase berbasis data. Evaluasi kinerja dilakukan melalui uji variasi parameter, pengukuran waktu komputasi, serta perbandingan terhadap algoritma <i>Frequent Pattern Growth</i> (FP-Growth).</p>
-  <p><b>Kata Kunci:</b> data mining, algoritma apriori, fp-growth, market basket analysis, point of sale</p>
+  <p>Toko <i>Velco Pro Shop</i> menyediakan produk perlengkapan biliar meliputi meja biliar, stik, bola dan aksesoris, serta tas stik. Meskipun penjualan telah tercatat digital pada aplikasi <i>point of sale</i> (POS) berbasis web, <i>dataset</i> transaksi tersebut baru dimanfaatkan sebatas laporan omzet, laba kotor, dan pemantauan stok. Padahal, produk perlengkapan biliar memiliki keterkaitan komplementer yang erat, seperti ujung stik dengan lem dan kapur, atau stik baru dengan sarung tangan dan tas pelindung. Berdasarkan wawancara dengan pengelola toko, ketergantungan penawaran pada ingatan kasir menyebabkan layanan tidak konsisten, peluang penjualan tambahan terlewat, dan penataan etalase belum berbasis pola belanja aktual.</p>
+  <p>Penelitian ini menerapkan penambangan aturan asosiasi menggunakan algoritma Apriori yang terintegrasi langsung ke aplikasi POS web <i>Velco Pro Shop</i>. Riwayat transaksi (ditargetkan lebih dari 100 nota <i>multi-item</i> valid) dipra-proses menjadi keranjang belanja, dibagi secara kronologis menjadi data latih (80%) untuk menambang aturan dan data uji (20%) untuk mengevaluasi ketepatan rekomendasi. Penentuan aturan valid dilakukan melalui pengujian ambang batas <i>minimum support</i>, <i>minimum confidence</i>, dan penyaringan <i>lift ratio</i> &gt; 1 untuk disajikan pada menu analitik pemilik toko serta panel rekomendasi otomatis di layar kasir.</p>
+  <p>Hasil yang diharapkan adalah aturan asosiasi valid guna mendukung <i>cross-selling</i>, <i>bundling</i>, dan penataan etalase berbasis data. Evaluasi kinerja rekomendasi pada data uji (20%) diukur menggunakan metrik <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i> pada skenario rekomendasi Top-<i>K</i>.</p>
+  <p><b>Kata Kunci:</b> <i>data mining</i>, algoritma apriori, <i>market basket analysis</i>, <i>point of sale</i>, <i>hit rate</i></p>
 </div>
 
 <!-- ================= ABSTRACT ================= -->
 <div class="page abstract">
   <h2 class="front">ABSTRACT</h2>
-  <p><i>Velco Pro Shop</i> sells billiard equipment including billiard tables, cues, balls and accessories, and cue cases. Although sales are digitally recorded in a web-based <i>point of sale</i> (POS) application, transaction data is currently used only for revenue, gross profit, and stock reports. However, billiard items share strong complementary relationships, such as cue tips with glue and chalk, or new cues with gloves and cases. Relying on cashier memory makes recommendations inconsistent, misses additional sales opportunities, and leaves product displays unaligned with actual buying patterns.</p>
-  <p>This study implements association rule mining using the Apriori algorithm integrated directly into <i>Velco Pro Shop</i>'s web POS application. Transaction history is preprocessed into shopping baskets, split chronologically into training (80%) and testing (20%) sets, and evaluated using <i>support</i>, <i>confidence</i>, and <i>lift ratio</i> (&gt; 1) for owner analytics and automated cashier recommendations.</p>
-  <p>The expected outcome is valid association rules supporting data-driven <i>cross-selling</i>, <i>bundling</i>, and display placement. Performance evaluation covers parameter threshold variations, execution time measurement, and comparative benchmarking against the Frequent Pattern Growth (FP-Growth) algorithm.</p>
-  <p><b>Keywords:</b> data mining, apriori algorithm, fp-growth, market basket analysis, point of sale</p>
+  <p><i>Velco Pro Shop</i> sells billiard equipment including billiard tables, cues, balls and accessories, and cue cases. Although sales are digitally recorded in a web-based <i>point of sale</i> (POS) application, the transaction <i>dataset</i> is currently used only for revenue, gross profit, and stock monitoring. However, billiard items share strong complementary relationships, such as cue tips with glue and chalk, or new cues with gloves and cases. Based on interviews with the store management, relying on cashier memory makes recommendations inconsistent, misses additional sales opportunities, and leaves product displays unaligned with actual buying patterns.</p>
+  <p>This study implements association rule mining using the Apriori algorithm integrated directly into <i>Velco Pro Shop</i>'s web POS application. Transaction history (targeted at more than 100 valid <i>multi-item</i> receipts) is preprocessed into shopping baskets and split chronologically into training (80%) and testing (20%) sets. Valid rules are selected through parameter threshold tuning of <i>minimum support</i>, <i>minimum confidence</i>, and <i>lift ratio</i> &gt; 1 for owner analytics and automated cashier recommendations.</p>
+  <p>The expected outcome is valid association rules supporting data-driven <i>cross-selling</i>, <i>bundling</i>, and display placement. Recommendation performance on the 20% testing set is evaluated using <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, and <i>F1-Score@K</i> under a Top-<i>K</i> recommendation protocol.</p>
+  <p><b>Keywords:</b> <i>data mining</i>, apriori algorithm, <i>market basket analysis</i>, <i>point of sale</i>, <i>hit rate</i></p>
 </div>
 
 <!-- ================= KATA PENGANTAR ================= -->
@@ -151,7 +151,7 @@
     <li>Tuhan Yang Maha Esa, atas segala nikmat kesehatan, kekuatan, dan kelancaran yang senantiasa dilimpahkan selama penulisan proposal ini.</li>
     <li>Ibu Alqis Rausanfita, S.Kom., M.Kom. selaku Dosen Pembimbing Tugas Akhir Program Studi S1 Informatika Universitas Telkom Surabaya, yang telah meluangkan banyak waktu, tenaga, dan pemikiran berharga untuk memberikan arahan, koreksi, serta bimbingan yang konstruktif hingga proposal ini selesai.</li>
     <li>Ketua Program Studi dan seluruh Bapak/Ibu Dosen pengajar di lingkungan Program Studi Sarjana Informatika Universitas Telkom Surabaya atas bekal ilmu dan wawasan keilmuan yang telah diberikan selama masa perkuliahan.</li>
-    <li>Pemilik dan segenap staf Toko Velco Pro Shop Surabaya, yang telah memberikan izin penelitian, akses observasi sistem POS kasir, serta keterbukaan dalam penyediaan dataset transaksi penjualan.</li>
+    <li>Pemilik dan segenap staf Toko Velco Pro Shop Surabaya, yang telah memberikan izin penelitian, akses observasi sistem POS kasir, serta keterbukaan dalam penyediaan <i>dataset</i> transaksi penjualan serta kesediaan dalam sesi wawancara observasi.</li>
     <li>Kedua orang tua dan keluarga tercinta, atas doa yang tiada putus, kasih sayang, kesabaran, serta dukungan moril maupun materiil yang tak ternilai harganya.</li>
     <li>Rekan-rekan mahasiswa Program Studi S1 Informatika angkatan 2022/2023 Universitas Telkom Surabaya atas semangat kebersamaan, diskusi, dan motivasi yang senantiasa terjalin selama perkuliahan.</li>
   </ol>
@@ -162,83 +162,96 @@
 <!-- ================= DAFTAR ISI ================= -->
 <div class="page toc">
   <h2 class="front">DAFTAR ISI</h2>
-  <div>LEMBAR PERSETUJUAN<span class="fill"></span>i</div>
-  <div>LEMBAR PERNYATAAN ORISINALITAS<span class="fill"></span>ii</div>
-  <div>ABSTRAK<span class="fill"></span>iii</div>
-  <div>ABSTRACT<span class="fill"></span>iv</div>
-  <div>KATA PENGANTAR<span class="fill"></span>v</div>
-  <div>UCAPAN TERIMA KASIH<span class="fill"></span>vi</div>
-  <div>DAFTAR ISI<span class="fill"></span>vii</div>
-  <div>DAFTAR TABEL<span class="fill"></span>ix</div>
-  <div>DAFTAR GAMBAR<span class="fill"></span>x</div>
-  <div><b>BAB I PENDAHULUAN</b><span class="fill"></span>1</div>
-  <div class="l2">1.1. Latar Belakang<span class="fill"></span>1</div>
-  <div class="l2">1.2. Rumusan Masalah<span class="fill"></span>2</div>
-  <div class="l2">1.3. Tujuan Penelitian<span class="fill"></span>2</div>
-  <div class="l2">1.4. Batasan Masalah<span class="fill"></span>2</div>
-  <div class="l2">1.5. Manfaat Penelitian<span class="fill"></span>3</div>
-  <div class="l2">1.6. Sistematika Penulisan<span class="fill"></span>3</div>
-  <div><b>BAB II TINJAUAN PUSTAKA</b><span class="fill"></span>5</div>
-  <div class="l2">2.1. Penelitian Terdahulu<span class="fill"></span>5</div>
-  <div class="l2">2.2. Data Mining dan Knowledge Discovery in Databases<span class="fill"></span>12</div>
-  <div class="l2">2.3. Market Basket Analysis dan Aturan Asosiasi<span class="fill"></span>12</div>
-  <div class="l3">2.3.1. Support<span class="fill"></span>13</div>
-  <div class="l3">2.3.2. Confidence<span class="fill"></span>19</div>
-  <div class="l3">2.3.3. Lift Ratio<span class="fill"></span>13</div>
-  <div class="l2">2.4. Algoritma Apriori<span class="fill"></span>14</div>
-  <div class="l2">2.5. Sistem Point of Sale<span class="fill"></span>16</div>
-  <div class="l2">2.6. Alasan Pemilihan Metode<span class="fill"></span>17</div>
-  <div><b>BAB III METODOLOGI PENELITIAN</b><span class="fill"></span>18</div>
-  <div class="l2">3.1. Alur Penelitian<span class="fill"></span>18</div>
-  <div class="l2">3.2. Alat dan Bahan<span class="fill"></span>19</div>
-  <div class="l2">3.3. Perancangan Sistem<span class="fill"></span>19</div>
-  <div class="l3">3.3.1. Pengumpulan Data (Dataset Transaksi)<span class="fill"></span>21</div>
-  <div class="l3">3.3.2. Pra-pemrosesan Data (Data Preprocessing)<span class="fill"></span>21</div>
-  <div class="l3">3.3.3. Pembagian Data (Data Splitting 80:20)<span class="fill"></span>21</div>
-  <div class="l3">3.3.4. Penerapan Algoritma Apriori<span class="fill"></span>31</div>
-  <div class="l3">3.3.5. Pengujian dan Evaluasi Kinerja<span class="fill"></span>22</div>
-  <div class="l3">3.3.6. Integrasi Sistem dengan Aplikasi POS Web<span class="fill"></span>26</div>
-  <div class="l3">3.3.7. Hasil dan Luaran Rekomendasi Kasir<span class="fill"></span>27</div>
-  <div class="l3">3.3.8. Antarmuka Aplikasi POS Velco Pro Shop<span class="fill"></span>27</div>
-  <div class="l2">3.4. Jadwal Penelitian<span class="fill"></span>31</div>
-  <div><b>DAFTAR PUSTAKA</b><span class="fill"></span>33</div>
-  <div><b>LAMPIRAN</b><span class="fill"></span>35</div></div>
+  <div><span class="toc-t">LEMBAR PERSETUJUAN</span><span class="fill"></span>i</div>
+  <div><span class="toc-t">LEMBAR PERNYATAAN ORISINALITAS</span><span class="fill"></span>ii</div>
+  <div><span class="toc-t">ABSTRAK</span><span class="fill"></span>iii</div>
+  <div><span class="toc-t">ABSTRACT</span><span class="fill"></span>iv</div>
+  <div><span class="toc-t">KATA PENGANTAR</span><span class="fill"></span>v</div>
+  <div><span class="toc-t">UCAPAN TERIMA KASIH</span><span class="fill"></span>vi</div>
+  <div><span class="toc-t">DAFTAR ISI</span><span class="fill"></span>vii</div>
+  <div><span class="toc-t">DAFTAR TABEL</span><span class="fill"></span>viii</div>
+  <div><span class="toc-t">DAFTAR GAMBAR</span><span class="fill"></span>ix</div>
+  <div><span class="toc-t">DAFTAR PERSAMAAN</span><span class="fill"></span>x</div>
+  <div><span class="toc-t"><b>BAB I PENDAHULUAN</b></span><span class="fill"></span>1</div>
+  <div class="l2"><span class="toc-t">1.1. Latar Belakang</span><span class="fill"></span>1</div>
+  <div class="l2"><span class="toc-t">1.2. Rumusan Masalah</span><span class="fill"></span>2</div>
+  <div class="l2"><span class="toc-t">1.3. Tujuan Penelitian</span><span class="fill"></span>2</div>
+  <div class="l2"><span class="toc-t">1.4. Batasan Masalah</span><span class="fill"></span>2</div>
+  <div class="l2"><span class="toc-t">1.5. Manfaat Penelitian</span><span class="fill"></span>2</div>
+  <div class="l2"><span class="toc-t">1.6. Sistematika Penulisan</span><span class="fill"></span>3</div>
+  <div><span class="toc-t"><b>BAB II TINJAUAN PUSTAKA</b></span><span class="fill"></span>4</div>
+  <div class="l2"><span class="toc-t">2.1. Penelitian Terdahulu</span><span class="fill"></span>4</div>
+  <div class="l2"><span class="toc-t">2.2. <i>Data Mining</i> dan <i>Knowledge Discovery in Databases</i></span><span class="fill"></span>9</div>
+  <div class="l2"><span class="toc-t">2.3. <i>Market Basket Analysis</i> dan Aturan Asosiasi</span><span class="fill"></span>9</div>
+  <div class="l3"><span class="toc-t">2.3.1. <i>Support</i></span><span class="fill"></span>9</div>
+  <div class="l3"><span class="toc-t">2.3.2. <i>Confidence</i></span><span class="fill"></span>10</div>
+  <div class="l3"><span class="toc-t">2.3.3. <i>Lift Ratio</i></span><span class="fill"></span>10</div>
+  <div class="l3"><span class="toc-t">2.3.4. Evaluasi Rekomendasi pada Data Uji</span><span class="fill"></span>10</div>
+  <div class="l2"><span class="toc-t">2.4. Algoritma Apriori</span><span class="fill"></span>11</div>
+  <div class="l2"><span class="toc-t">2.5. Sistem <i>Point of Sale</i></span><span class="fill"></span>13</div>
+  <div class="l2"><span class="toc-t">2.6. Alasan Pemilihan Metode</span><span class="fill"></span>14</div>
+  <div><span class="toc-t"><b>BAB III METODOLOGI PENELITIAN</b></span><span class="fill"></span>15</div>
+  <div class="l2"><span class="toc-t">3.1. Alur Penelitian</span><span class="fill"></span>15</div>
+  <div class="l2"><span class="toc-t">3.2. Alat dan Bahan</span><span class="fill"></span>16</div>
+  <div class="l2"><span class="toc-t">3.3. Perancangan Sistem</span><span class="fill"></span>16</div>
+  <div class="l3"><span class="toc-t">3.3.1. Pengumpulan Data (<i>Dataset</i> Transaksi)</span><span class="fill"></span>17</div>
+  <div class="l3"><span class="toc-t">3.3.2. Pra-pemrosesan Data (<i>Data Preprocessing</i>)</span><span class="fill"></span>18</div>
+  <div class="l3"><span class="toc-t">3.3.3. Pembagian Data (<i>Data Splitting</i> 80:20) dan Penggunaan Data Uji</span><span class="fill"></span>18</div>
+  <div class="l3"><span class="toc-t">3.3.4. Penerapan Algoritma Apriori</span><span class="fill"></span>19</div>
+  <div class="l3"><span class="toc-t">3.3.5. Pengujian dan Evaluasi Kinerja</span><span class="fill"></span>19</div>
+  <div class="l3"><span class="toc-t">3.3.6. Perancangan Basis Data</span><span class="fill"></span>21</div>
+  <div class="l3"><span class="toc-t">3.3.7. Integrasi Sistem dengan Aplikasi POS Web</span><span class="fill"></span>23</div>
+  <div class="l3"><span class="toc-t">3.3.8. Hasil dan Luaran Rekomendasi Kasir</span><span class="fill"></span>25</div>
+  <div class="l3"><span class="toc-t">3.3.9. Perancangan Antarmuka Fitur Rekomendasi Produk</span><span class="fill"></span>25</div>
+  <div class="l2"><span class="toc-t">3.4. Jadwal Penelitian</span><span class="fill"></span>26</div>
+  <div><span class="toc-t"><b>DAFTAR PUSTAKA</b></span><span class="fill"></span>28</div>
+</div>
 
 <!-- ================= DAFTAR TABEL ================= -->
 <div class="page toc">
   <h2 class="front">DAFTAR TABEL</h2>
-  <div>Tabel II.1. Ringkasan penelitian Susanto dan Fenriana (2024)<span class="fill"></span>5</div>
-  <div>Tabel II.2. Ringkasan penelitian Brighton dan Hariyanto (2024)<span class="fill"></span>7</div>
-  <div>Tabel II.3. Ringkasan penelitian Noviana et al. (2023)<span class="fill"></span>8</div>
-  <div>Tabel II.4. Ringkasan penelitian Fijriani et al. (2023)<span class="fill"></span>9</div>
-  <div>Tabel II.5. Ringkasan penelitian Ashari et al. (2022)<span class="fill"></span>10</div>
-  <div>Tabel II.6. Contoh data transaksi (ilustrasi)<span class="fill"></span>15</div>
-  <div>Tabel II.7. Hasil iterasi pertama (C1 dan L1)<span class="fill"></span>15</div>
-  <div>Tabel II.8. Hasil iterasi kedua (C2 dan L2)<span class="fill"></span>15</div>
-  <div>Tabel II.9. Aturan asosiasi dari itemset {A, B, C}<span class="fill"></span>16</div>
-  <div>Tabel II.10. Perbandingan metode data mining<span class="fill"></span>17</div>
-  <div>Tabel III.1. Alat dan bahan penelitian<span class="fill"></span>19</div>
-  <div>Tabel III.2. Skenario pengujian dan evaluasi kinerja algoritma Apriori<span class="fill"></span>23</div>
-  <div>Tabel III.3. Skenario pengujian kinerja algoritma pembanding FP-Growth<span class="fill"></span>24</div>
-  <div>Tabel III.4. Perbandingan evaluasi kinerja algoritma Apriori dan FP-Growth<span class="fill"></span>25</div>
-  <div>Tabel III.5. Jadwal pelaksanaan penelitian Tugas Akhir (6 bulan)<span class="fill"></span>32</div></div>
+  <div><span class="toc-t">Tabel II.1&nbsp;&nbsp;Ringkasan penelitian Susanto dan Fenriana (2024)</span><span class="fill"></span>4</div>
+  <div><span class="toc-t">Tabel II.2&nbsp;&nbsp;Ringkasan penelitian Brighton dan Hariyanto (2024)</span><span class="fill"></span>5</div>
+  <div><span class="toc-t">Tabel II.3&nbsp;&nbsp;Ringkasan penelitian Noviana et al. (2023)</span><span class="fill"></span>6</div>
+  <div><span class="toc-t">Tabel II.4&nbsp;&nbsp;Ringkasan penelitian Fijriani et al. (2023)</span><span class="fill"></span>7</div>
+  <div><span class="toc-t">Tabel II.5&nbsp;&nbsp;Ringkasan penelitian Ashari et al. (2022)</span><span class="fill"></span>8</div>
+  <div><span class="toc-t">Tabel II.6&nbsp;&nbsp;Contoh data transaksi (ilustrasi)</span><span class="fill"></span>11</div>
+  <div><span class="toc-t">Tabel II.7&nbsp;&nbsp;Hasil iterasi pertama (C1 dan L1)</span><span class="fill"></span>12</div>
+  <div><span class="toc-t">Tabel II.8&nbsp;&nbsp;Hasil iterasi kedua (C2 dan L2)</span><span class="fill"></span>12</div>
+  <div><span class="toc-t">Tabel II.9&nbsp;&nbsp;Aturan asosiasi dari <i>itemset</i> {A, B, C}</span><span class="fill"></span>12</div>
+  <div><span class="toc-t">Tabel II.10&nbsp;&nbsp;Perbandingan metode <i>data mining</i> terhadap kebutuhan penelitian</span><span class="fill"></span>14</div>
+  <div><span class="toc-t">Tabel III.1&nbsp;&nbsp;Alat dan bahan penelitian</span><span class="fill"></span>16</div>
+  <div><span class="toc-t">Tabel III.2&nbsp;&nbsp;Skenario pengujian dan evaluasi kinerja algoritma Apriori</span><span class="fill"></span>19</div>
+  <div><span class="toc-t">Tabel III.3&nbsp;&nbsp;Matriks evaluasi metrik rekomendasi pada data uji (20%)</span><span class="fill"></span>20</div>
+  <div><span class="toc-t">Tabel III.4&nbsp;&nbsp;Struktur tabel dan kolom basis data <i>existing</i> sistem POS</span><span class="fill"></span>21</div>
+  <div><span class="toc-t">Tabel III.5&nbsp;&nbsp;Struktur tabel dan kolom baru untuk penerapan algoritma Apriori</span><span class="fill"></span>22</div>
+  <div><span class="toc-t">Tabel III.6&nbsp;&nbsp;Jadwal pelaksanaan penelitian Tugas Akhir (6 bulan)</span><span class="fill"></span>26</div>
+</div>
 
 <!-- ================= DAFTAR GAMBAR ================= -->
 <div class="page toc">
   <h2 class="front">DAFTAR GAMBAR</h2>
-  <div>Gambar II.1. Tahapan KDD, diadaptasi dari Han et al. (2022)<span class="fill"></span>12</div>
-  <div>Gambar III.1. Alur tahapan penelitian<span class="fill"></span>18</div>
-  <div>Gambar III.2. Diagram alir (flowchart) perancangan sistem<span class="fill"></span>20</div>
-  <div>Gambar III.3. Diagram alir integrasi Apriori pada POS web<span class="fill"></span>26</div>
-  <div>Gambar III.4. Alur inferensi rekomendasi produk di kasir<span class="fill"></span>27</div>
-  <div>Gambar III.5. Antarmuka halaman login POS Velco Pro Shop<span class="fill"></span>28</div>
-  <div>Gambar III.6. Antarmuka halaman kasir POS Velco Pro Shop<span class="fill"></span>29</div>
-  <div>Gambar III.7. Antarmuka manajemen stok dan katalog produk<span class="fill"></span>29</div>
-  <div>Gambar III.8. Antarmuka halaman mutasi stok real-time<span class="fill"></span>30</div>
-  <div>Gambar III.9. Antarmuka laporan penjualan POS Velco Pro Shop<span class="fill"></span>30</div>
-  <div>Gambar III.10. Antarmuka modul analitik Apriori POS web<span class="fill"></span>31</div>
-  <div>Gambar IV.1. Lembar bimbingan TA (halaman 1)<span class="fill"></span>35</div>
-  <div>Gambar IV.2. Lembar bimbingan TA (halaman 2)<span class="fill"></span>36</div></div>
+  <div><span class="toc-t">Gambar II.1&nbsp;&nbsp;Tahapan KDD, diadaptasi dari Han et al. (2022)</span><span class="fill"></span>9</div>
+  <div><span class="toc-t">Gambar II.2&nbsp;&nbsp;Antarmuka <i>existing</i> halaman kasir POS Velco Pro Shop</span><span class="fill"></span>13</div>
+  <div><span class="toc-t">Gambar III.1&nbsp;&nbsp;Alur tahapan penelitian</span><span class="fill"></span>15</div>
+  <div><span class="toc-t">Gambar III.2&nbsp;&nbsp;Diagram alir (<i>flowchart</i>) perancangan sistem</span><span class="fill"></span>17</div>
+  <div><span class="toc-t">Gambar III.3&nbsp;&nbsp;Skema relasi basis data <i>existing</i> dan tabel tambahan Apriori</span><span class="fill"></span>23</div>
+  <div><span class="toc-t">Gambar III.4&nbsp;&nbsp;Diagram alir integrasi Apriori pada POS web</span><span class="fill"></span>24</div>
+  <div><span class="toc-t">Gambar III.5&nbsp;&nbsp;Alur inferensi rekomendasi produk di kasir</span><span class="fill"></span>25</div>
+  <div><span class="toc-t">Gambar III.6&nbsp;&nbsp;<i>Wireframe</i> rancangan halaman kasir POS setelah ditambahkan rekomendasi produk</span><span class="fill"></span>26</div>
+</div>
+
+<!-- ================= DAFTAR PERSAMAAN ================= -->
+<div class="page toc">
+  <h2 class="front">DAFTAR PERSAMAAN</h2>
+  <div><span class="toc-t">Persamaan (II.1)&nbsp;&nbsp;Perhitungan nilai <i>support</i></span><span class="fill"></span>9</div>
+  <div><span class="toc-t">Persamaan (II.2)&nbsp;&nbsp;Perhitungan nilai <i>confidence</i></span><span class="fill"></span>10</div>
+  <div><span class="toc-t">Persamaan (II.3)&nbsp;&nbsp;Perhitungan nilai <i>lift ratio</i></span><span class="fill"></span>10</div>
+  <div><span class="toc-t">Persamaan (II.4)&nbsp;&nbsp;Perhitungan metrik <i>Hit Rate@K</i></span><span class="fill"></span>11</div>
+  <div><span class="toc-t">Persamaan (II.5)&nbsp;&nbsp;Perhitungan metrik <i>Precision@K</i></span><span class="fill"></span>11</div>
+  <div><span class="toc-t">Persamaan (II.6)&nbsp;&nbsp;Perhitungan metrik <i>Recall@K</i></span><span class="fill"></span>11</div>
+  <div><span class="toc-t">Persamaan (II.7)&nbsp;&nbsp;Perhitungan metrik <i>F1-Score@K</i></span><span class="fill"></span>11</div>
+</div>
 
 <!-- ================= BAB I ================= -->
 <div class="page">
@@ -249,11 +262,11 @@
 
   <p>Peluang analisis tersebut terbuka luas seiring perkembangan teknologi informasi yang mendorong pencatatan transaksi digital melalui sistem <i>point of sale</i> (POS). Setiap struk kasir menyimpan informasi kombinasi produk yang dibeli bersamaan dan membentuk basis data transaksi besar. Namun, Han et al. (2022) mencatat bahwa fenomena akumulasi data masif (<i>data rich but information poor</i>) ini sering kali belum dioptimalkan untuk mendukung keputusan bisnis. Kondisi serupa dihadapi <i>Velco Pro Shop</i>, yang menyediakan beberapa jenis produk yang tersedia dalam kategori meja biliar, stik, bola dan aksesoris, serta tas stik. Meskipun aktivitas penjualan telah tercatat secara digital pada aplikasi POS berbasis web, data transaksi tersebut baru dimanfaatkan sebatas laporan administratif omzet, laba kotor, dan pemantauan stok.</p>
 
-  <p>Padahal, produk perlengkapan biliar memiliki keterkaitan komplementer yang erat satu sama lain, seperti pembelian ujung stik (<i>cue tip</i>) yang lazim disertai lem perekat dan kapur (<i>chalk</i>), maupun pembelian stik baru bersama sarung tangan (<i>glove</i>) dan tas pelindung (<i>case</i>). Saat ini, penawaran produk pelengkap masih bergantung sepenuhnya pada daya ingat dan inisiatif kasir sehingga tidak konsisten antar staf, menyebabkan peluang penjualan tambahan sering terlewat, dan penataan etalase belum mencerminkan pola belanja aktual.</p>
+  <p>Padahal, produk perlengkapan biliar memiliki keterkaitan komplementer yang erat satu sama lain, seperti pembelian ujung stik (<i>cue tip</i>) yang lazim disertai lem perekat dan kapur (<i>chalk</i>), maupun pembelian stik baru bersama sarung tangan (<i>glove</i>) dan tas pelindung (<i>case</i>). Berdasarkan hasil wawancara langsung yang dilakukan penulis dengan pemilik dan pengelola Toko <i>Velco Pro Shop</i> Surabaya pada tahap observasi awal, diketahui tiga kendala operasional utama. Pertama, penawaran produk pelengkap kepada pembeli masih bergantung sepenuhnya pada daya ingat dan pengalaman masing-masing kasir, sehingga staf kasir baru sering melewatkan penawaran aksesoris pendamping saat pelanggan membeli stik atau perlengkapan utama. Kedua, penataan rak etalase toko selama ini hanya dikelompokkan berdasarkan jenis fisik barang dan perkiraan subjektif pengelola, belum berdasarkan bukti pola kombinasi pembelian aktual dari riwayat nota. Ketiga, pemilik toko membutuhkan fitur analitik dan saran rekomendasi produk otomatis yang tampil langsung pada layar kasir agar strategi <i>cross-selling</i> dan penyusunan paket <i>bundling</i> dapat dijalankan secara konsisten dan terukur.</p>
 
   <p>Untuk mengubah riwayat transaksi menjadi rekomendasi bisnis yang presisi, diperlukan pendekatan <i>data mining</i> melalui <i>market basket analysis</i> dengan penambangan aturan asosiasi (Susanto &amp; Fenriana, 2024). Algoritma Apriori (Han et al., 2022; Pinheiro et al., 2024) menjadi metode yang andal karena logika pembentukan kombinasinya transparan, terstruktur, dan mudah dipahami pelaku usaha. Meski sejumlah studi di Indonesia (Ashari et al., 2022; Brighton &amp; Hariyanto, 2024; Fijriani et al., 2023; Noviana et al., 2023; Santoso, 2021) telah membuktikan efektivitasnya, mayoritas penelitian tersebut masih mengolah data secara terpisah (<i>offline</i>) memakai perangkat lunak eksternal seperti RapidMiner atau skrip analisis sehingga tidak terhubung dengan alur kerja kasir harian.</p>
 
-  <p>Berdasarkan kesenjangan tersebut, penelitian ini menerapkan algoritma Apriori yang <b>terintegrasi langsung</b> ke dalam sistem POS Toko Velco Pro Shop. Mesin asosiasi dijalankan langsung dari basis data transaksi untuk menyajikan menu analitik bagi pemilik toko sekaligus inferensi rekomendasi produk otomatis di layar kasir saat produk dipindai (Susanto &amp; Fenriana, 2024). Kinerja algoritma turut dievaluasi melalui variasi parameter, waktu komputasi, serta perbandingan terhadap algoritma FP-Growth guna memastikan akurasi aturan dan efisiensinya secara operasional.</p>
+  <p>Berdasarkan kesenjangan tersebut, penelitian ini menerapkan algoritma Apriori yang <b>terintegrasi langsung</b> ke dalam sistem POS Toko Velco Pro Shop. Mesin asosiasi dijalankan langsung dari basis data transaksi untuk menyajikan menu analitik bagi pemilik toko sekaligus inferensi rekomendasi produk otomatis di layar kasir saat produk dipindai (Susanto &amp; Fenriana, 2024). Kinerja rekomendasi yang dihasilkan algoritma turut dievaluasi melalui pengujian penentuan ambang batas parameter (<i>minimum support</i>, <i>minimum confidence</i>, dan <i>lift ratio</i> &gt; 1), pengukuran akurasi rekomendasi pada data uji (20%) menggunakan metrik <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>, guna memastikan kualitas aturan dan ketepatan rekomendasi yang andal secara operasional.</p>
 
   <h3>1.2. Rumusan Masalah</h3>
   <p>Berdasarkan latar belakang tersebut, rumusan masalah penelitian ini adalah sebagai berikut.</p>
@@ -272,7 +285,7 @@
   <h3>1.4. Batasan Masalah</h3>
   <p>Agar penelitian dapat diselesaikan secara terarah dan tuntas, ditetapkan batasan sebagai berikut.</p>
   <ol>
-    <li>Data yang digunakan adalah data transaksi penjualan <i>Velco Pro Shop</i>. Data terbatas pada satu toko karena penelitian berfokus pada penerapan di sistem POS yang sudah berjalan.</li>
+    <li>Data yang digunakan adalah <i>dataset</i> transaksi penjualan <i>Velco Pro Shop</i> dengan target pengumpulan minimal lebih dari 100 nota transaksi <i>multi-item</i> valid (setelah penyaringan) hingga batas waktu (<i>cut-off</i>) pengambilan data sebelum analisis akhir. Data terbatas pada satu toko karena penelitian berfokus pada penambahan fitur rekomendasi pada sistem POS yang sudah berjalan, bukan perancangan bangun sistem POS dari awal.</li>
     <li>Transaksi yang dibatalkan (<i>void</i>) dan transaksi yang hanya berisi satu jenis produk tidak diikutsertakan, karena tidak mengandung informasi keterkaitan antar produk.</li>
     <li>Analisis dilakukan pada tingkat produk induk. Varian produk, seperti ukuran atau warna, digabungkan ke produk induknya agar frekuensi transaksi per item memenuhi syarat analisis.</li>
     <li>Rekomendasi yang dihasilkan bersifat saran interaktif bagi kasir dan tidak mengubah harga atau isi keranjang belanja secara otomatis.</li>
@@ -289,7 +302,7 @@
   <p class="noindent" style="margin-bottom:6pt;"><b>Bab II Tinjauan Pustaka</b><br>
   Bab ini membahas kajian penelitian terdahulu yang relevan serta teori dasar yang melandasi penelitian, meliputi <i>data mining</i> dan KDD, <i>market basket analysis</i> dan aturan asosiasi, algoritma Apriori, sistem <i>point of sale</i> (POS), serta alasan pemilihan metode.</p>
   <p class="noindent"><b>Bab III Metodologi Penelitian</b><br>
-  Bab ini menguraikan alur tahapan penelitian, alat dan bahan yang digunakan, perancangan sistem beserta skenario pengujian dan perbandingan kinerja algoritma Apriori dengan FP-Growth, serta jadwal pelaksanaan penelitian.</p>
+  Bab ini menguraikan alur tahapan penelitian, alat dan bahan yang digunakan, perancangan sistem, perancangan basis data (tabel <i>existing</i> dan tabel tambahan Apriori), perancangan antarmuka (<i>wireframe</i>) fitur rekomendasi produk, skenario pengujian penentuan parameter serta evaluasi data uji (<i>Hit Rate</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score</i>) serta jadwal pelaksanaan penelitian.</p>
 </div>
 
 <!-- ================= BAB II ================= -->
@@ -312,8 +325,8 @@
     <tr><td><b>Metode &amp; Metrik</b></td><td>Integrasi algoritma Apriori dan aturan asosiasi pada sistem POS berbasis web; metrik evaluasi <i>support</i> dan <i>confidence</i>.</td></tr>
     <tr><td><b>Hasil</b></td><td>Aplikasi POS berbasis web dengan modul Apriori berhasil dibangun untuk mencatat transaksi harian sekaligus mengekstraksi kombinasi produk yang sering dibeli bersamaan.</td></tr>
     <tr><td><b>Kelebihan</b></td><td>Algoritma tertanam langsung dalam sistem POS berbasis web sehingga menghilangkan kebutuhan ekspor data manual ke aplikasi eksternal.</td></tr>
-    <tr><td><b>Kekurangan / Keterbatasan</b></td><td>Belum menguji variasi ambang batas parameter (<i>minimum support</i> dan <i>minimum confidence</i>) secara sistematis serta belum menyertakan evaluasi perbandingan kinerja terhadap algoritma pembanding seperti FP-Growth.</td></tr>
-    <tr><td><b>Relevansi</b></td><td>Menjadi rujukan utama arsitektur teknis integrasi algoritma Apriori ke dalam antarmuka POS web. Penelitian ini melengkapinya dengan penyaringan <i>lift ratio</i> &gt; 1, uji variasi parameter, pengukuran waktu komputasi, serta perbandingan terhadap FP-Growth pada Toko Velco Pro Shop.</td></tr>
+    <tr><td><b>Kekurangan / Keterbatasan</b></td><td>Belum menguji variasi ambang batas parameter (<i>minimum support</i> dan <i>minimum confidence</i>) secara sistematis serta belum menyertakan evaluasi akurasi rekomendasi pada data uji seperti <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>.</td></tr>
+    <tr><td><b>Relevansi</b></td><td>Menjadi rujukan utama arsitektur teknis integrasi algoritma Apriori ke dalam antarmuka POS web. Penelitian ini melengkapinya dengan penyaringan <i>lift ratio</i> &gt; 1, pengujian penentuan ambang parameter, serta evaluasi akurasi rekomendasi pada data uji 20% menggunakan <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i> pada Toko Velco Pro Shop.</td></tr>
   </table>
 </div>
 
@@ -338,24 +351,24 @@
 
   <p>Sebagaimana dipaparkan pada Tabel II.2, penelitian Brighton dan Hariyanto (2024) menunjukkan efektivitas algoritma Apriori dalam memetakan keterkaitan produk ritel untuk penataan etalase dan rekomendasi barang. Keterbatasan penelitian tersebut yang masih mengumpulkan nota fisik dan memproses data di luar sistem operasional kasir menggunakan RapidMiner menjadi fokus perbaikan dalam penelitian ini, yaitu dengan mengaktifkan mesin inferensi rekomendasi secara otomatis saat kasir memindai produk (Brighton &amp; Hariyanto, 2024).</p>
 
-  <p>Penelitian ketiga dilakukan oleh Reski Noviana, Arief Hermawan, dan Donny Avianto (2023) dengan judul <i>"Market basket analysis menggunakan algoritma apriori dan FP growth untuk menentukan pola pembelian konsumen"</i> yang dipublikasikan pada <i>Jurnal Media Informatika Budidarma</i>, Volume 7, Nomor 3, halaman 1362–1371. Penelitian ini berfokus pada analisis komparatif antara dua metode penambangan aturan asosiasi terpopuler, yaitu algoritma Apriori dan <i>Frequent Pattern Growth</i> (FP-Growth), pada dataset transaksi bahan makanan (<i>groceries</i>). Rincian penelitian tersebut disajikan pada Tabel II.3.</p>
+  <p>Penelitian ketiga dilakukan oleh Reski Noviana, Arief Hermawan, dan Donny Avianto (2023) dengan judul <i>"Market basket analysis menggunakan algoritma apriori dan FP growth untuk menentukan pola pembelian konsumen"</i> yang dipublikasikan pada <i>Jurnal Media Informatika Budidarma</i>, Volume 7, Nomor 3, halaman 1362–1371. Penelitian ini berfokus pada analisis komparatif antara dua metode penambangan aturan asosiasi terpopuler, yaitu algoritma Apriori dan <i>Frequent Pattern Growth</i> (FP-Growth), pada <i>dataset</i> transaksi bahan makanan (<i>groceries</i>). Rincian penelitian tersebut disajikan pada Tabel II.3.</p>
 
   <div class="table-block">
   <div class="caption-t"><b>Tabel II.3</b>&nbsp;&nbsp;Ringkasan penelitian Noviana et al. (2023).</div>
   <table class="review" style="margin-bottom: 10pt;">
     <tr><td style="width:22%"><b>Peneliti &amp; Tahun</b></td><td>Noviana et al. (2023)</td></tr>
-    <tr><td><b>Objek Penelitian</b></td><td>Dataset transaksi bahan makanan ritel (<i>Groceries data</i>)</td></tr>
+    <tr><td><b>Objek Penelitian</b></td><td><i>Dataset</i> transaksi bahan makanan ritel (<i>Groceries data</i>)</td></tr>
     <tr><td><b>Masalah</b></td><td>Data transaksi penjualan harian sering kali hanya disimpan sebagai arsip tanpa dieksplorasi untuk memahami pola belanja pelanggan sehingga berisiko menurunkan ketepatan strategi pemasaran.</td></tr>
     <tr><td><b>Tujuan</b></td><td>Menerapkan serta membandingkan kinerja algoritma Apriori dan FP-Growth dalam menemukan pola pembelian konsumen berdasarkan aturan asosiasi dan kecepatan eksekusi.</td></tr>
     <tr><td><b>Metode &amp; Metrik</b></td><td>Eksperimen komparasi algoritma Apriori dan FP-Growth; metrik evaluasi <i>support</i>, <i>confidence</i>, <i>lift ratio</i>, serta waktu eksekusi komputasi.</td></tr>
     <tr><td><b>Hasil</b></td><td>Berhasil menemukan kombinasi aturan asosiasi produk bernilai <i>lift</i> &gt; 1 (tertinggi <i>lift</i> 1,619), dengan waktu komputasi FP-Growth (0,1589 detik) lebih cepat dibandingkan Apriori (3,1765 detik).</td></tr>
-    <tr><td><b>Kelebihan</b></td><td>Menyajikan perbandingan komprehensif antara kualitas aturan (<i>support, confidence, lift</i>) dan kecepatan komputasi antara algoritma Apriori dan FP-Growth pada dataset yang sama.</td></tr>
+    <tr><td><b>Kelebihan</b></td><td>Menyajikan perbandingan komprehensif antara kualitas aturan (<i>support, confidence, lift</i>) dan kecepatan komputasi antara algoritma Apriori dan FP-Growth pada <i>dataset</i> yang sama.</td></tr>
     <tr><td><b>Kekurangan / Keterbatasan</b></td><td>Penelitian hanya berhenti pada ranah eksperimen komputasi analitis tanpa diimplementasikan ke dalam aplikasi perangkat lunak operasional kasir.</td></tr>
-    <tr><td><b>Relevansi</b></td><td>Menjadi rujukan ilmiah utama dalam merancang skenario pengujian komparasi antara algoritma Apriori dan algoritma pembanding FP-Growth pada Bab III penelitian ini.</td></tr>
+    <tr><td><b>Relevansi</b></td><td>Menjadi rujukan ilmiah mengenai efektivitas algoritma Apriori dalam menghasilkan aturan asosiasi bernilai <i>lift ratio</i> &gt; 1 serta landasan pertimbangan pemilihan metode pada Subbab 2.6.</td></tr>
   </table>
 </div>
 
-  <p>Berdasarkan Tabel II.3, algoritma Apriori dan FP-Growth sama-sama efektif dalam menemukan aturan asosiasi bernilai <i>lift</i> &gt; 1, dengan perbedaan karakteristik pada waktu komputasi akibat mekanisme pembangkitan kandidat pada Apriori versus struktur <i>FP-Tree</i> pada FP-Growth. Temuan ini menjadi landasan ilmiah penelitian ini untuk turut membandingkan kinerja Apriori terhadap FP-Growth pada data transaksi riil Toko Velco Pro Shop (Noviana et al., 2023).</p>
+  <p>Berdasarkan Tabel II.3, algoritma Apriori dan FP-Growth sama-sama efektif dalam menemukan aturan asosiasi bernilai <i>lift</i> &gt; 1, dengan perbedaan mekanisme pembangkitan kandidat pada Apriori versus struktur pohon <i>FP-Tree</i> pada FP-Growth. Temuan tersebut mengonfirmasi bahwa algoritma Apriori mampu menghasilkan aturan asosiasi berkorelasi positif (<i>lift</i> &gt; 1) secara konsisten sehingga layak dipilih sebagai metode utama pada <i>dataset</i> transaksi Toko Velco Pro Shop (Noviana et al., 2023).</p>
 
   <p>Penelitian keempat dilakukan oleh Mia Fijriani, Umi Hayati, Gifthera Dwilestari, A. R. Rinaldi, dan F. Faturrohman (2023) dengan judul <i>"Implementasi market basket analysis pada toko retail menggunakan algoritma apriori"</i> yang diterbitkan pada <i>Kopertip: Jurnal Ilmiah Manajemen Informatika dan Komputer</i>, Volume 7, Nomor 1, halaman 29–34. Penelitian ini membahas pemanfaatan data riwayat penjualan pada Toko Rizieq Putra 2 di Kabupaten Kuningan untuk menemukan pola pembelian konsumen sebagai acuan penataan barang dan strategi penjualan. Rincian penelitian disajikan pada Tabel II.4.</p>
 
@@ -369,7 +382,7 @@
     <tr><td><b>Metode &amp; Metrik</b></td><td>Algoritma Apriori dengan penetapan ambang batas <i>minimum support</i> dan <i>minimum confidence</i>.</td></tr>
     <tr><td><b>Hasil</b></td><td>Berhasil menghasilkan 14 aturan pola penjualan, dengan tingkat keyakinan (<i>confidence</i>) tertinggi mencapai 66,01% pada asosiasi pembelian alat mandi dan sembako terhadap kebutuhan rumah tangga.</td></tr>
     <tr><td><b>Kelebihan</b></td><td>Mampu menerjemahkan arsip transaksi mentah secara sistematis menjadi 14 aturan asosiasi aplikatif untuk panduan tata letak dan strategi promosi toko ritel.</td></tr>
-    <tr><td><b>Kekurangan / Keterbatasan</b></td><td>Dataset yang digunakan masih berupa arsip sampel statis tanpa integrasi langsung dengan basis data aplikasi POS untuk pembaruan aturan secara dinamis.</td></tr>
+    <tr><td><b>Kekurangan / Keterbatasan</b></td><td><i>Dataset</i> yang digunakan masih berupa arsip sampel statis tanpa integrasi langsung dengan basis data aplikasi POS untuk pembaruan aturan secara dinamis.</td></tr>
     <tr><td><b>Relevansi</b></td><td>Memberikan bukti empiris manfaat aturan asosiasi Apriori untuk penataan produk dan penawaran barang komplementer. Penelitian ini mengembangkannya dengan menarik data secara dinamis langsung dari basis data PostgreSQL POS.</td></tr>
   </table>
 </div>
@@ -395,9 +408,9 @@
 
   <p>Berdasarkan Tabel II.5, terlihat relevansi kuat antara penemuan aturan asosiasi dengan potensi peningkatan penjualan melalui penawaran silang dan paket produk. Namun, pengolahan yang dilakukan terpisah secara berkala membuat hasil analisis tidak langsung muncul di hadapan kasir saat melayani pembeli. Penelitian ini mengatasi kelemahan tersebut dengan menanamkan logika algoritma Apriori langsung ke modul <i>backend</i> sistem POS Toko Velco Pro Shop (Ashari et al., 2022).</p>
 
-  <p>Berdasarkan tinjauan terstruktur pada Tabel II.1 hingga Tabel II.5, kesenjangan penelitian (<i>research gap</i>) utama yang teridentifikasi adalah sebagian besar penelitian terdahulu mengolah data secara terpisah (<i>offline</i>) menggunakan perangkat lunak analitik eksternal atau berhenti pada tahap eksperimen komputasi tanpa integrasi operasional kasir. Selain itu, penelitian yang telah berbasis POS web belum menyertakan pengujian variasi ambang batas parameter dan perbandingan kinerja terhadap algoritma pembanding. Penelitian ini mengisi kesenjangan tersebut dengan menerapkan algoritma Apriori yang tertanam langsung pada server sistem POS Toko Velco Pro Shop, menyaring aturan menggunakan <i>lift ratio</i> &gt; 1, menguji variasi parameter serta waktu komputasi dengan perbandingan empiris terhadap algoritma FP-Growth, dan menyajikan rekomendasi produk komplementer interaktif di layar kasir secara <i>real-time</i>.</p>
+  <p>Berdasarkan tinjauan terstruktur pada Tabel II.1 hingga Tabel II.5, kesenjangan penelitian (<i>research gap</i>) utama yang teridentifikasi adalah sebagian besar penelitian terdahulu mengolah data secara terpisah (<i>offline</i>) menggunakan perangkat lunak analitik eksternal atau berhenti pada tahap eksperimen analitis tanpa integrasi operasional kasir. Selain itu, penelitian yang telah berbasis POS web belum menyertakan pengujian penentuan ambang batas parameter serta validasi ketepatan rekomendasi pada data uji (<i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>). Penelitian ini mengisi kesenjangan tersebut dengan menerapkan algoritma Apriori yang tertanam langsung pada server sistem POS Toko Velco Pro Shop, menyaring aturan menggunakan <i>lift ratio</i> &gt; 1, menguji penentuan parameter serta mengukur kinerja rekomendasi pada data uji 20% menggunakan <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>, dan menyajikan rekomendasi produk komplementer interaktif di layar kasir secara <i>real-time</i>.</p>
 
-  <h3>2.2. Data Mining dan Knowledge Discovery in Databases</h3>
+  <h3>2.2. <i>Data Mining</i> dan <i>Knowledge Discovery in Databases</i></h3>
   <p><i>Data mining</i> didefinisikan sebagai serangkaian proses komputasi cerdas untuk mengekstraksi pola tersembunyi, hubungan baru, dan pengetahuan bermanfaat dari kumpulan data transaksi berskala besar (Han et al., 2022). Dalam kerangka <i>Knowledge Discovery in Databases</i> (KDD), <i>data mining</i> merupakan tahapan inti setelah seleksi data, pembersihan (<i>data cleaning</i>), dan transformasi data (Han et al., 2022; Pinheiro et al., 2024). Tahapan KDD ditunjukkan pada Gambar II.1.</p>
   <div class="fig-block">
     <img src="assets/gambar_II_1.png" alt="Tahapan Knowledge Discovery in Databases" style="width: 78%; height: auto; display: block; margin: 0 auto 4pt;">
@@ -405,30 +418,51 @@
   </div>
   <p>Kerangka pada Gambar II.1 menjadi acuan berpikir penelitian ini. Data transaksi dipilih dan dibersihkan, diubah menjadi bentuk keranjang belanja, lalu diolah dengan algoritma Apriori hingga menghasilkan aturan yang dapat dimanfaatkan. Han et al. (2022) mengelompokkan tugas <i>data mining</i> menjadi tugas prediktif (klasifikasi dan regresi) serta tugas deskriptif (analisis asosiasi dan klasterisasi). Penelitian ini termasuk tugas deskriptif karena bertujuan menggambarkan pola yang ada di dalam data tanpa label kelas.</p>
 
-  <h3>2.3. Market Basket Analysis dan Aturan Asosiasi</h3>
+  <h3>2.3. <i>Market Basket Analysis</i> dan Aturan Asosiasi</h3>
   <p><i>Market basket analysis</i> adalah analisis kebiasaan belanja pelanggan dengan mencari asosiasi antar produk yang dimasukkan ke dalam keranjang belanja yang sama (Han et al., 2022; Susanto &amp; Fenriana, 2024). Secara formal, misalkan <i>I</i> = {i<sub>1</sub>, i<sub>2</sub>, …, i<sub>m</sub>} adalah himpunan seluruh produk dan <i>D</i> adalah himpunan transaksi, dengan setiap transaksi <i>T</i> merupakan himpunan produk dan <i>T</i> ⊆ <i>I</i>. Aturan asosiasi dinyatakan dalam bentuk implikasi <i>X</i> ⇒ <i>Y</i>, dengan <i>X</i> ⊂ <i>I</i>, <i>Y</i> ⊂ <i>I</i>, dan <i>X</i> ∩ <i>Y</i> = ∅ (Han et al., 2022; Pinheiro et al., 2024). <i>X</i> disebut <i>antecedent</i> (sebab) dan <i>Y</i> disebut <i>consequent</i> (akibat). Kumpulan produk disebut <i>itemset</i>, dan <i>itemset</i> yang memenuhi batas minimum kemunculan disebut <i>frequent itemset</i>. Kekuatan suatu aturan diukur dengan tiga nilai metrik yang dinyatakan dalam persamaan matematis berikut.</p>
 
-  <h4>2.3.1. Support</h4>
+  <h4>2.3.1. <i>Support</i></h4>
   <p><i>Support</i> menyatakan proporsi transaksi yang mengandung seluruh produk pada kombinasi aturan, sebagaimana dirumuskan pada Persamaan (II.1) (Han et al., 2022; Susanto &amp; Fenriana, 2024).</p>
   <div class="eq"><span>Support(X ⇒ Y) = jumlah transaksi yang mengandung X ∪ Y ÷ jumlah seluruh transaksi</span><span>(II.1)</span></div>
   <p>Berdasarkan Persamaan (II.1), nilai <i>support</i> menunjukkan seberapa sering kombinasi produk tersebut dibeli secara bersamaan dalam keseluruhan data transaksi. Kombinasi dengan nilai <i>support</i> di bawah ambang batas (<i>minimum support</i>) akan dipangkas karena dianggap terlalu jarang terjadi.</p>
 
-  <h4>2.3.2. Confidence</h4>
+  <h4>2.3.2. <i>Confidence</i></h4>
   <p><i>Confidence</i> menyatakan derajat kepastian atau peluang bersyarat bahwa transaksi yang memuat produk <i>X</i> juga akan memuat produk <i>Y</i>, yang dihitung menggunakan Persamaan (II.2) (Han et al., 2022; Brighton &amp; Hariyanto, 2024).</p>
   <div class="eq"><span>Confidence(X ⇒ Y) = Support(X ∪ Y) ÷ Support(X)</span><span>(II.2)</span></div>
   <p>Sesuai dengan Persamaan (II.2), nilai <i>confidence</i> mencerminkan kekuatan inferensi suatu aturan. Nilai <i>confidence</i> sebesar 80% pada aturan {A, B} ⇒ {C} berarti bahwa dari seluruh transaksi yang memuat A dan B, 80% di antaranya juga memuat C.</p>
 
-  <h4>2.3.3. Lift Ratio</h4>
+  <h4>2.3.3. <i>Lift Ratio</i></h4>
   <p>Nilai <i>confidence</i> yang tinggi belum menjamin adanya keterkaitan riil antar produk, khususnya jika produk <i>Y</i> merupakan produk yang sangat laris secara umum. Oleh karena itu, metrik <i>lift ratio</i> digunakan untuk mengukur seberapa besar peningkatan kemungkinan pembelian <i>Y</i> akibat pembelian <i>X</i> dibandingkan probabilitas pembelian <i>Y</i> secara acak, sebagaimana dirumuskan pada Persamaan (II.3) (Han et al., 2022; Wahyudi et al., 2023).</p>
   <div class="eq"><span>Lift(X ⇒ Y) = Confidence(X ⇒ Y) ÷ Support(Y)</span><span>(II.3)</span></div>
   <p>Sebagaimana diatur dalam Persamaan (II.3), nilai <i>lift</i> lebih dari 1 menunjukkan hubungan keterkaitan positif, yaitu pembelian produk <i>X</i> benar-benar meningkatkan kecenderungan pembelian produk <i>Y</i>. Nilai sama dengan 1 menunjukkan hubungan independen (kebetulan), sedangkan nilai kurang dari 1 menunjukkan hubungan saling tolak (substitutif) (Han et al., 2022; Pinheiro et al., 2024). Dalam penelitian ini, hanya aturan dengan <i>lift</i> &gt; 1 yang diterima sebagai dasar rekomendasi.</p>
+
+    <h4>2.3.4. Evaluasi Rekomendasi pada Data Uji</h4>
+  <p>Pengukuran <i>support</i>, <i>confidence</i>, dan <i>lift ratio</i> pada data latih hanya menggambarkan kekuatan pola historis, belum mengukur seberapa tepat aturan asosiasi tersebut menebak produk yang benar-benar akan dibeli konsumen pada transaksi mendatang. Dalam eksperimen <i>data mining</i>, pembagian <i>dataset</i> secara kronologis dengan rasio 80% data latih dan 20% data uji banyak direkomendasikan karena menjaga keseimbangan antara kecukupan frekuensi pola pada data latih dan keandalan validasi pada data uji (Joseph, 2022; Sivakumar et al., 2024). Selanjutnya, evaluasi sistem rekomendasi berbasis Top-<i>K</i> pada data uji (<i>offline evaluation</i>) dilakukan menggunakan metrik evaluasi rekomendasi standar meliputi <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i> (Herlocker et al., 2004; Cremonesi et al., 2010; Tamm et al., 2021; Ricci et al., 2022).</p>
+  <p>Pada skenario pengujian data uji, setiap transaksi uji <i>t</i> ∈ <i>T</i><sub>uji</sub> yang memuat himpunan item relevan <i>R</i><sub>t</sub> (produk aktual yang dibeli bersama item pemicu) dibandingkan terhadap daftar rekomendasi sebanyak <i>K</i> produk teratas yang dihasilkan sistem, yaitu <i>L</i><sub>t</sub>(<i>K</i>). Keempat metrik evaluasi tersebut dirumuskan sebagai berikut:</p>
+  <ol>
+    <li><b><i>Hit Rate@K</i> (HR@<i>K</i>):</b> Mengukur proporsi transaksi pada data uji yang berhasil memperoleh minimal satu produk rekomendasi yang benar-benar cocok dengan produk aktual dalam nota uji (Cremonesi et al., 2010; Ricci et al., 2022), sebagaimana ditunjukkan pada Persamaan (II.4).</li>
+  </ol>
+  <div class="eq"><span>Hit Rate@K = (1 ÷ |T<sub>uji</sub>|) × Σ<sub>t ∈ T<sub>uji</sub></sub> I(|L<sub>t</sub>(K) ∩ R<sub>t</sub>| &gt; 0)</span><span>(II.4)</span></div>
+  <p>dengan |<i>T</i><sub>uji</sub>| menyatakan jumlah total transaksi uji yang terpicu oleh aturan dan <i>I</i>(·) bernilai 1 apabila terdapat minimal satu rekomendasi yang tepat (<i>hit</i>) serta 0 jika tidak ada yang cocok.</p>
+  <ol start="2">
+    <li><b><i>Precision@K</i>:</b> Mengukur tingkat ketepatan rekomendasi, yaitu rasio jumlah item rekomendasi yang benar-benar dibeli pada nota uji terhadap total <i>K</i> item yang direkomendasikan (Herlocker et al., 2004; Tamm et al., 2021), dirumuskan pada Persamaan (II.5).</li>
+  </ol>
+  <div class="eq"><span>Precision@K = (1 ÷ |T<sub>uji</sub>|) × Σ<sub>t ∈ T<sub>uji</sub></sub> (|L<sub>t</sub>(K) ∩ R<sub>t</sub>| ÷ K)</span><span>(II.5)</span></div>
+  <ol start="3">
+    <li><b><i>Recall@K</i>:</b> Mengukur cakupan rekomendasi, yaitu rasio jumlah item rekomendasi yang benar-benar dibeli terhadap seluruh item target aktual |<i>R</i><sub>t</sub>| pada nota uji (Herlocker et al., 2004; Ricci et al., 2022), dirumuskan pada Persamaan (II.6).</li>
+  </ol>
+  <div class="eq"><span>Recall@K = (1 ÷ |T<sub>uji</sub>|) × Σ<sub>t ∈ T<sub>uji</sub></sub> (|L<sub>t</sub>(K) ∩ R<sub>t</sub>| ÷ |R<sub>t</sub>|)</span><span>(II.6)</span></div>
+  <ol start="4">
+    <li><b><i>F1-Score@K</i>:</b> Menyatakan rata-rata harmonik antara <i>Precision@K</i> dan <i>Recall@K</i> guna memberikan penilaian tunggal yang seimbang antara ketepatan dan cakupan rekomendasi (Ricci et al., 2022), dirumuskan pada Persamaan (II.7).</li>
+  </ol>
+  <div class="eq"><span>F1-Score@K = 2 × (Precision@K × Recall@K) ÷ (Precision@K + Recall@K)</span><span>(II.7)</span></div>
 
   <h3>2.4. Algoritma Apriori</h3>
   <p>Algoritma Apriori merupakan algoritma klasik penambangan aturan asosiasi untuk menemukan seluruh <i>frequent itemset</i> secara efisien (Han et al., 2022; Pinheiro et al., 2024). Algoritma ini memanfaatkan sifat Apriori: <b>setiap himpunan bagian dari <i>frequent itemset</i> pasti juga <i>frequent</i></b>. Sebaliknya, jika suatu <i>itemset</i> tidak <i>frequent</i>, seluruh himpunan yang memuatnya pasti juga tidak <i>frequent</i>, sehingga dapat dipangkas tanpa perlu dihitung. Langkah-langkah algoritma Apriori adalah sebagai berikut.</p>
   <ol>
     <li>Tentukan nilai <i>minimum support</i> dan <i>minimum confidence</i>.</li>
-    <li>Hitung <i>support</i> setiap produk tunggal sebagai kandidat 1-itemset (C<sub>1</sub>). Produk yang memenuhi <i>minimum support</i> menjadi L<sub>1</sub>.</li>
-    <li>Bentuk kandidat k-itemset (C<sub>k</sub>) dengan menggabungkan anggota L<sub>k-1</sub>. Pangkas kandidat yang memiliki himpunan bagian tidak <i>frequent</i>.</li>
+    <li>Hitung <i>support</i> setiap produk tunggal sebagai kandidat <i>1-itemset</i> (C<sub>1</sub>). Produk yang memenuhi <i>minimum support</i> menjadi L<sub>1</sub>.</li>
+    <li>Bentuk kandidat <i>k-itemset</i> (C<sub>k</sub>) dengan menggabungkan anggota L<sub>k-1</sub>. Pangkas kandidat yang memiliki himpunan bagian tidak <i>frequent</i>.</li>
     <li>Hitung <i>support</i> setiap kandidat. Kandidat yang memenuhi <i>minimum support</i> menjadi L<sub>k</sub>.</li>
     <li>Ulangi langkah 3 dan 4 hingga tidak ada kandidat baru.</li>
     <li>Bentuk aturan dari setiap <i>frequent itemset</i>, hitung <i>confidence</i> dan <i>lift</i>, lalu simpan aturan yang memenuhi <i>minimum confidence</i> dan memiliki <i>lift</i> lebih dari 1.</li>
@@ -450,17 +484,17 @@
   </table>
   <div class="caption-t"><b>Tabel II.7</b>&nbsp;&nbsp;Hasil iterasi pertama (C1 dan L1).</div>
   <table style="width:70%; margin-left:auto; margin-right:auto;">
-    <tr><th>Itemset</th><th>Jumlah</th><th>Support</th><th>Status</th></tr>
+    <tr><th><i>Itemset</i></th><th>Jumlah</th><th><i>Support</i></th><th>Status</th></tr>
     <tr><td>{A}</td><td class="c">7</td><td class="c">70%</td><td class="c">Lolos</td></tr>
     <tr><td>{B}</td><td class="c">7</td><td class="c">70%</td><td class="c">Lolos</td></tr>
     <tr><td>{C}</td><td class="c">6</td><td class="c">60%</td><td class="c">Lolos</td></tr>
     <tr><td>{D}</td><td class="c">2</td><td class="c">20%</td><td class="c">Dipangkas</td></tr>
     <tr><td>{E}</td><td class="c">3</td><td class="c">30%</td><td class="c">Lolos</td></tr>
   </table>
-  <p>Produk D dipangkas, sehingga seluruh kombinasi yang memuat D tidak perlu dihitung pada iterasi berikutnya. Kandidat 2-itemset dibentuk dari A, B, C, dan E seperti pada Tabel II.8.</p>
+  <p>Produk D dipangkas, sehingga seluruh kombinasi yang memuat D tidak perlu dihitung pada iterasi berikutnya. Kandidat <i>2-itemset</i> dibentuk dari A, B, C, dan E seperti pada Tabel II.8.</p>
   <div class="caption-t"><b>Tabel II.8</b>&nbsp;&nbsp;Hasil iterasi kedua (C2 dan L2).</div>
   <table style="width:70%; margin-left:auto; margin-right:auto;">
-    <tr><th>Itemset</th><th>Jumlah</th><th>Support</th><th>Status</th></tr>
+    <tr><th><i>Itemset</i></th><th>Jumlah</th><th><i>Support</i></th><th>Status</th></tr>
     <tr><td>{A, B}</td><td class="c">5</td><td class="c">50%</td><td class="c">Lolos</td></tr>
     <tr><td>{A, C}</td><td class="c">5</td><td class="c">50%</td><td class="c">Lolos</td></tr>
     <tr><td>{A, E}</td><td class="c">2</td><td class="c">20%</td><td class="c">Dipangkas</td></tr>
@@ -468,10 +502,10 @@
     <tr><td>{B, E}</td><td class="c">1</td><td class="c">10%</td><td class="c">Dipangkas</td></tr>
     <tr><td>{C, E}</td><td class="c">1</td><td class="c">10%</td><td class="c">Dipangkas</td></tr>
   </table>
-  <p>Pada iterasi ketiga hanya terbentuk satu kandidat, yaitu {A, B, C}, karena seluruh himpunan bagiannya ({A, B}, {A, C}, {B, C}) <i>frequent</i>. Kandidat ini muncul pada T1, T2, T6, dan T8, sehingga <i>support</i>-nya 4/10 = 40% dan lolos. Tidak ada kandidat 4-itemset yang dapat dibentuk, sehingga iterasi berhenti. Aturan yang dibentuk dari {A, B, C} disajikan pada Tabel II.9.</p>
-  <div class="caption-t"><b>Tabel II.9</b>&nbsp;&nbsp;Aturan asosiasi dari itemset {A, B, C}.</div>
+  <p>Pada iterasi ketiga hanya terbentuk satu kandidat, yaitu {A, B, C}, karena seluruh himpunan bagiannya ({A, B}, {A, C}, {B, C}) <i>frequent</i>. Kandidat ini muncul pada T1, T2, T6, dan T8, sehingga <i>support</i>-nya 4/10 = 40% dan lolos. Tidak ada kandidat <i>4-itemset</i> yang dapat dibentuk, sehingga iterasi berhenti. Aturan yang dibentuk dari {A, B, C} disajikan pada Tabel II.9.</p>
+  <div class="caption-t"><b>Tabel II.9</b>&nbsp;&nbsp;Aturan asosiasi dari <i>itemset</i> {A, B, C}.</div>
   <table>
-    <tr><th>Aturan</th><th>Support</th><th>Confidence</th><th>Lift</th><th>Keputusan</th></tr>
+    <tr><th>Aturan</th><th><i>Support</i></th><th><i>Confidence</i></th><th><i>Lift</i></th><th>Keputusan</th></tr>
     <tr><td>{A, B} ⇒ {C}</td><td class="c">40%</td><td class="c">4/5 = 80,0%</td><td class="c">0,80 ÷ 0,60 = 1,33</td><td class="c">Diterima</td></tr>
     <tr><td>{A, C} ⇒ {B}</td><td class="c">40%</td><td class="c">4/5 = 80,0%</td><td class="c">0,80 ÷ 0,70 = 1,14</td><td class="c">Diterima</td></tr>
     <tr><td>{B, C} ⇒ {A}</td><td class="c">40%</td><td class="c">4/5 = 80,0%</td><td class="c">0,80 ÷ 0,70 = 1,14</td><td class="c">Diterima</td></tr>
@@ -479,14 +513,19 @@
     <tr><td>{B} ⇒ {A, C}</td><td class="c">40%</td><td class="c">4/7 = 57,1%</td><td class="c">–</td><td class="c">Ditolak</td></tr>
     <tr><td>{C} ⇒ {A, B}</td><td class="c">40%</td><td class="c">4/6 = 66,7%</td><td class="c">–</td><td class="c">Ditolak</td></tr>
   </table>
-  <p>Aturan terkuat adalah {<i>Cue Tip</i>, <i>Chalk</i>} ⇒ {<i>Glove</i>} dengan <i>confidence</i> 80% dan <i>lift</i> 1,33. Artinya, pelanggan yang membeli <i>cue tip</i> dan <i>chalk</i> memiliki kemungkinan 1,33 kali lebih besar untuk membeli <i>glove</i> dibandingkan pelanggan pada umumnya. Inilah bentuk pola "jika A dan B terjual, maka C ikut terjual" yang menjadi fokus penelitian. Aturan dari 2-itemset dihitung dengan cara yang sama dan ditampilkan lengkap oleh sistem.</p>
+  <p>Aturan terkuat adalah {<i>Cue Tip</i>, <i>Chalk</i>} ⇒ {<i>Glove</i>} dengan <i>confidence</i> 80% dan <i>lift</i> 1,33. Artinya, pelanggan yang membeli <i>cue tip</i> dan <i>chalk</i> memiliki kemungkinan 1,33 kali lebih besar untuk membeli <i>glove</i> dibandingkan pelanggan pada umumnya. Inilah bentuk pola "jika A dan B terjual, maka C ikut terjual" yang menjadi fokus penelitian. Aturan dari <i>2-itemset</i> dihitung dengan cara yang sama dan ditampilkan lengkap oleh sistem.</p>
 
-  <h3>2.5. Sistem Point of Sale</h3>
-  <p>Sistem <i>point of sale</i> (POS) adalah sistem informasi operasional yang mencatat seluruh transaksi kasir di titik penjualan, mengelola katalog produk, menghitung pembayaran, dan merekam data struk belanja secara terstruktur (Susanto &amp; Fenriana, 2024). Aplikasi POS yang digunakan dalam penelitian ini adalah aplikasi modern berbasis web yang dikembangkan dengan React dan TypeScript di sisi antarmuka pengguna, Node.js (Express) di sisi server, serta basis data PostgreSQL dengan Prisma ORM. Setiap transaksi tersimpan pada tabel <i>transactions</i> dan rincian produknya pada tabel <i>transaction_items</i>, sehingga data keranjang belanja dapat dibentuk dan dianalisis langsung dari basis data tanpa proses ekspor manual. Selain itu, sistem POS ini dilengkapi antarmuka kasir interaktif yang dapat menampilkan kartu rekomendasi produk cerdas secara <i>real-time</i> saat kasir memindai barang belanjaan konsumen.</p>
+  <h3>2.5. Sistem <i>Point of Sale</i></h3>
+  <p>Sistem <i>point of sale</i> (POS) adalah sistem informasi operasional yang mencatat seluruh transaksi kasir di titik penjualan, mengelola katalog produk, menghitung pembayaran, dan merekam data struk belanja secara terstruktur (Susanto &amp; Fenriana, 2024). Aplikasi POS <i>existing</i> yang telah berjalan pada Toko <i>Velco Pro Shop</i> merupakan aplikasi berbasis web yang dibangun dengan React dan TypeScript di sisi antarmuka pengguna, Node.js (Express) di sisi server, serta basis data PostgreSQL dengan Prisma ORM. Setiap transaksi tersimpan pada tabel <code>transactions</code> dan rincian produknya pada tabel <code>transaction_items</code>, sehingga data keranjang belanja dapat diolah langsung dari basis data tanpa proses ekspor manual. Gambaran antarmuka <i>existing</i> halaman kasir (<i>add-to-cart</i>) aplikasi POS <i>Velco Pro Shop</i> sebelum penambahan fitur rekomendasi ditunjukkan pada Gambar II.2.</p>
+  <div class="fig-block">
+    <img class="ui-shot" src="assets/ui_02_kasir_pos.png" alt="Antarmuka Existing Halaman Kasir POS Velco Pro Shop">
+    <div class="caption-g"><b>Gambar II.2</b>&nbsp;&nbsp;Antarmuka <i>existing</i> halaman kasir POS Velco Pro Shop.</div>
+  </div>
+  <p>Sebagaimana terlihat pada Gambar II.2, sisi kiri halaman kasir menampilkan katalog produk perlengkapan biliar (<i>Meja Billiard</i>, <i>Stik Billiard</i>, <i>Bola &amp; Aksesoris</i>, dan <i>Case</i>) dengan kolom pencarian dan pemindai <i>barcode</i>, sedangkan sisi kanan memuat panel keranjang pesanan berjalan serta tombol pembayaran. Pada kondisi <i>existing</i> ini, belum tersedia panel rekomendasi produk pelengkap otomatis saat kasir menambahkan barang ke keranjang belanja.</p>
 
   <h3>2.6. Alasan Pemilihan Metode</h3>
   <p>Pemilihan metode didasarkan pada kesesuaian antara pertanyaan penelitian dan jenis tugas <i>data mining</i>. Perbandingan disajikan pada Tabel II.10.</p>
-  <div class="caption-t"><b>Tabel II.10</b>&nbsp;&nbsp;Perbandingan metode data mining terhadap kebutuhan penelitian.</div>
+  <div class="caption-t"><b>Tabel II.10</b>&nbsp;&nbsp;Perbandingan metode <i>data mining</i> terhadap kebutuhan penelitian.</div>
   <table>
     <tr><th style="width:20%">Metode</th><th>Pertanyaan yang dijawab</th><th style="width:16%">Sesuai?</th></tr>
     <tr><td>Asosiasi</td><td>Produk apa yang sering dibeli bersamaan?</td><td class="c">Ya</td></tr>
@@ -494,328 +533,178 @@
     <tr><td>Klasifikasi</td><td>Data baru termasuk ke kelas atau label apa?</td><td class="c">Tidak</td></tr>
     <tr><td>Prediksi/peramalan</td><td>Berapa nilai penjualan pada periode mendatang?</td><td class="c">Tidak</td></tr>
   </table>
-  <p>Di antara algoritma asosiasi, Apriori dipilih dibanding FP-Growth berdasarkan pertimbangan keterlacakan aturan (<i>traceability</i>) dan transparansi komputasi (Noviana et al., 2023; Wahyudi et al., 2023). Meskipun FP-Growth tidak membangkitkan kandidat, pada skala transaksi ritel toko menengah (ratusan hingga ribuan transaksi), perbedaan waktu eksekusi Apriori berada dalam rentang milidetik sehingga tidak membebani server. Selain itu, Apriori menghasilkan tahapan iterasi kandidat (C<sub>k</sub>) dan pemangkasan (L<sub>k</sub>) yang terstruktur dan mudah diverifikasi dengan perhitungan manual saat proses pengujian sistem (Susanto &amp; Fenriana, 2024).</p>
+  <p>Di antara algoritma asosiasi, Apriori dipilih dibandingkan FP-Growth berdasarkan pertimbangan keterlacakan aturan (<i>traceability</i>) dan transparansi proses pembentukan pola (Noviana et al., 2023; Wahyudi et al., 2023). Algoritma Apriori menghasilkan tahapan iterasi kandidat (C<sub>k</sub>) dan pemangkasan himpunan sering (L<sub>k</sub>) yang terstruktur serta mudah diverifikasi dengan perhitungan manual pada setiap tingkat kombinasi item (Susanto &amp; Fenriana, 2024). Alih-alih membandingkan kecepatan komputasi terhadap algoritma lain, evaluasi kinerja dalam penelitian ini difokuskan secara mendalam pada pengujian penentuan ambang parameter (<i>minimum support</i>, <i>minimum confidence</i>, dan <i>lift ratio</i> &gt; 1) serta pengukuran ketepatan rekomendasi produk pada data uji 20% menggunakan metrik <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>.</p>
 </div>
 
 <!-- ================= BAB III ================= -->
 <div class="page">
   <h2 class="chapter">BAB III<br>METODOLOGI PENELITIAN</h2>
-  <p>Bab ini menguraikan metodologi penelitian yang diterapkan untuk mencapai tujuan penelitian secara sistematis. Pembahasan mencakup alur tahapan penelitian, alat dan bahan yang digunakan, perancangan sistem dan penerapan algoritma, hingga jadwal pelaksanaan penelitian.</p>
+  <p>Bab ini menguraikan metodologi penelitian yang diterapkan untuk mencapai tujuan penelitian secara sistematis. Pembahasan mencakup alur tahapan penelitian, alat dan bahan yang digunakan, perancangan sistem (termasuk pengumpulan <i>dataset</i>, pra-pemrosesan, penggunaan data uji 20%, pengujian evaluasi rekomendasi, perancangan basis data, dan perancangan antarmuka <i>wireframe</i> fitur rekomendasi produk), hingga jadwal pelaksanaan penelitian.</p>
 
   <h3>3.1. Alur Penelitian</h3>
-  <p>Alur pelaksanaan penelitian dirancang secara bertahap dan terstruktur agar setiap proses mulai dari kajian teori hingga penyusunan laporan akhir dapat berjalan sistematis dan terukur. Secara visual, alur tahapan penelitian ditunjukkan pada Gambar III.1.</p>
-  <div style="page-break-inside: avoid; margin: 8pt 0; text-align: center;">
-  <svg viewBox="0 0 460 395" width="70%" xmlns="http://www.w3.org/2000/svg" font-family="Times New Roman, serif" font-size="13" text-anchor="middle">
-    <defs>
-      <marker id="ah1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#000"/></marker>
-    </defs>
-    <g fill="#fff" stroke="#000" stroke-width="1.3">
-      <rect x="155" y="10" width="150" height="32" rx="16"/>
-      <rect x="105" y="64" width="250" height="36"/>
-      <rect x="105" y="122" width="250" height="36"/>
-      <rect x="105" y="180" width="250" height="36"/>
-      <rect x="105" y="238" width="250" height="36"/>
-      <rect x="105" y="296" width="250" height="36"/>
-      <rect x="155" y="354" width="150" height="32" rx="16"/>
-    </g>
-    <g stroke="#000" stroke-width="1.3" fill="none" marker-end="url(#ah1)">
-      <line x1="230" y1="42" x2="230" y2="63"/>
-      <line x1="230" y1="100" x2="230" y2="121"/>
-      <line x1="230" y1="158" x2="230" y2="179"/>
-      <line x1="230" y1="216" x2="230" y2="237"/>
-      <line x1="230" y1="274" x2="230" y2="295"/>
-      <line x1="230" y1="332" x2="230" y2="353"/>
-    </g>
-    <g fill="#000" stroke="none">
-      <text x="230" y="30" font-weight="bold">Mulai</text>
-      <text x="230" y="86">Studi Literatur</text>
-      <text x="230" y="144">Perencanaan Sistem</text>
-      <text x="230" y="202">Implementasi Hasil</text>
-      <text x="230" y="260">Analisis Hasil</text>
-      <text x="230" y="318">Penulisan Buku TA</text>
-      <text x="230" y="374" font-weight="bold">Selesai</text>
-    </g>
-  </svg>
+  <p>Alur pelaksanaan penelitian dirancang secara bertahap dan terstruktur agar setiap proses mulai dari studi literatur dan wawancara hingga penyusunan laporan akhir dapat berjalan sistematis dan terukur. Secara visual, alur tahapan penelitian ditunjukkan pada Gambar III.1.</p>
+  <div class="fig-block">
+    <img src="assets/gambar_III_1_alur.png" alt="Alur tahapan penelitian" style="width: 68%; height: auto; display: block; margin: 0 auto 4pt;">
+    <div class="caption-g"><b>Gambar III.1</b>&nbsp;&nbsp;Alur tahapan penelitian.</div>
   </div>
-  <div class="caption-g"><b>Gambar III.1</b>&nbsp;&nbsp;Alur tahapan penelitian.</div>
   <p>Penjelasan singkat dari masing-masing tahapan penelitian pada Gambar III.1 adalah sebagai berikut:</p>
   <ol>
-    <li><b>Studi Literatur:</b> Mengkaji teori <i>data mining</i>, <i>market basket analysis</i>, algoritma Apriori dan FP-Growth, sistem <i>point of sale</i> (POS), serta penelitian terdahulu yang relevan guna memetakan landasan ilmiah dan merumuskan solusi.</li>
-    <li><b>Perencanaan Sistem:</b> Merancang arsitektur integrasi modul asosiasi pada sistem POS Toko Velco Pro Shop, menentukan alur pengolahan dataset transaksi (pengumpulan data, pra-pemrosesan, dan pembagian data 80:20), serta menyusun skenario pengujian.</li>
-    <li><b>Implementasi Hasil:</b> Menerapkan modul algoritma Apriori ke dalam server aplikasi POS berbasis web, membangun antarmuka analisis pada menu <i>back-office</i>, serta mengintegrasikan penyajian rekomendasi produk komplementer pada layar kasir.</li>
-    <li><b>Analisis Hasil:</b> Mengevaluasi aturan asosiasi yang dihasilkan berdasarkan metrik <i>support</i>, <i>confidence</i>, dan <i>lift ratio</i>, melakukan pengujian variasi parameter serta waktu komputasi, dan membandingkan kinerja algoritma Apriori terhadap algoritma FP-Growth.</li>
-    <li><b>Penulisan Buku TA:</b> Mendokumentasikan seluruh proses penelitian, hasil pengujian, analisis perbandingan algoritma, serta kesimpulan dan saran ke dalam buku laporan Tugas Akhir sesuai pedoman akademik Universitas Telkom.</li>
+    <li><b>Studi Literatur &amp; Wawancara:</b> Mengkaji teori <i>data mining</i>, <i>market basket analysis</i>, algoritma Apriori, metrik evaluasi rekomendasi (<i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, <i>F1-Score@K</i>), serta melakukan wawancara observasi langsung dengan pemilik Toko <i>Velco Pro Shop</i> untuk memetakan kebutuhan operasional.</li>
+    <li><b>Perancangan Sistem &amp; Basis Data:</b> Merancang alur pengolahan <i>dataset</i> transaksi (pengumpulan data &gt; 100 nota <i>multi-item</i>, pra-pemrosesan, pembagian data 80:20), merancang penambahan tabel dan kolom basis data untuk menyimpan aturan Apriori, merancang <i>wireframe</i> antarmuka fitur rekomendasi produk pada web POS, serta menyusun skenario pengujian.</li>
+    <li><b>Implementasi Modul Apriori:</b> Menerapkan modul algoritma Apriori pada server aplikasi POS berbasis web, menyimpan hasil aturan valid ke basis data PostgreSQL, serta mengintegrasikan panel rekomendasi produk komplementer pada halaman kasir dan halaman analitik <i>back-office</i>.</li>
+    <li><b>Pengujian &amp; Evaluasi Data Uji (20%):</b> Melakukan pengujian penentuan ambang batas <i>minimum support</i>, <i>minimum confidence</i>, dan <i>lift ratio</i> &gt; 1, mengukur kinerja rekomendasi pada data uji 20% menggunakan <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i> pada skenario rekomendasi Top-<i>K</i>.</li>
+    <li><b>Penulisan Laporan Tugas Akhir:</b> Mendokumentasikan seluruh proses penelitian, hasil pengujian, analisis kinerja evaluasi rekomendasi, serta kesimpulan dan saran ke dalam buku laporan Tugas Akhir sesuai pedoman akademik Universitas Telkom.</li>
   </ol>
 
   <h3>3.2. Alat dan Bahan</h3>
   <p>Pelaksanaan penelitian ini didukung oleh seperangkat perangkat keras dan perangkat lunak yang disajikan pada Tabel III.1.</p>
+  <div class="table-block">
   <div class="caption-t"><b>Tabel III.1</b>&nbsp;&nbsp;Alat dan bahan penelitian.</div>
   <table>
     <tr><th style="width:26%">Jenis</th><th>Spesifikasi</th></tr>
-    <tr><td>Perangkat keras</td><td>Komputer portabel (laptop) dengan prosesor multi-core, memori RAM 8 GB/16 GB, dan media penyimpanan SSD.</td></tr>
-    <tr><td>Perangkat lunak utama</td><td>Node.js (runtime backend), Express.js (REST API framework), React 18 &amp; TypeScript (antarmuka pengguna), Vite (build tool).</td></tr>
-    <tr><td>Sistem manajemen basis data</td><td>PostgreSQL dengan Prisma ORM untuk pemodelan data relasional transaksi POS.</td></tr>
-    <tr><td>Alat bantu pengembangan &amp; uji</td><td>Visual Studio Code, Docker Desktop, Google Chrome DevTools, serta aplikasi pengolah lembar kerja (Microsoft Excel) untuk rekapitulasi hasil pengujian dan perbandingan algoritma.</td></tr>
-    <tr><td>Bahan penelitian (data)</td><td>Data transaksi penjualan nyata Toko Velco Pro Shop yang tersimpan pada basis data sistem POS periode operasional berjalan saat ini beserta katalog produk yang tersedia.</td></tr>
+    <tr><td>Perangkat keras</td><td>Komputer portabel (laptop) dengan prosesor <i>multi-core</i>, memori RAM 8 GB/16 GB, dan media penyimpanan SSD.</td></tr>
+    <tr><td>Perangkat lunak utama</td><td>Node.js (<i>runtime backend</i>), Express.js (<i>REST API framework</i>), React 18 &amp; TypeScript (antarmuka pengguna), Vite (<i>build tool</i>).</td></tr>
+    <tr><td>Sistem manajemen basis data</td><td>PostgreSQL dengan Prisma ORM untuk pemodelan data relasional transaksi POS serta penyimpanan hasil aturan asosiasi Apriori.</td></tr>
+    <tr><td>Alat bantu pengembangan &amp; uji</td><td>Visual Studio Code, Docker Desktop, Google Chrome DevTools, serta aplikasi pengolah lembar kerja (Microsoft Excel) untuk rekapitulasi hasil pengujian parameter dan metrik evaluasi rekomendasi.</td></tr>
+    <tr><td>Bahan penelitian (data)</td><td><i>Dataset</i> transaksi penjualan nyata Toko <i>Velco Pro Shop</i> yang tersimpan pada basis data sistem POS (ditargetkan lebih dari 100 nota <i>multi-item</i> valid) beserta katalog produk induk yang tersedia.</td></tr>
   </table>
+  </div>
 
   <h3>3.3. Perancangan Sistem</h3>
-  <p>Subbab ini merinci perancangan sistem penambangan pola pembelian berbasis algoritma Apriori mulai dari masukan data transaksi hingga penyajian rekomendasi dan rekapitulasi hasil. Alur proses perancangan sistem secara keseluruhan digambarkan dalam bentuk diagram alir (<i>flowchart</i>) pada Gambar III.2.</p>
-  <div style="page-break-inside: avoid; margin: 8pt 0; text-align: center;">
-  <svg viewBox="0 0 560 644" width="90%" xmlns="http://www.w3.org/2000/svg" font-family="Times New Roman, serif" font-size="12" text-anchor="middle">
-    <defs>
-      <marker id="ah2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#000"/></marker>
-    </defs>
-    <g fill="#fff" stroke="#000" stroke-width="1.3">
-      <!-- Start -->
-      <rect x="210" y="12" width="140" height="34" rx="17"/>
-      <!-- Data Transaksi (Input Parallelogram) -->
-      <polygon points="180,68 400,68 380,106 160,106"/>
-      <!-- Process 1 -->
-      <rect x="70" y="128" width="420" height="42"/>
-      <!-- Process 2 -->
-      <rect x="70" y="192" width="420" height="48"/>
-      <!-- Process 3 -->
-      <rect x="70" y="262" width="420" height="48"/>
-      <!-- Process 4 -->
-      <rect x="70" y="332" width="420" height="42"/>
-      <!-- Process 5 -->
-      <rect x="70" y="396" width="420" height="48"/>
-      <!-- Process 6 -->
-      <rect x="70" y="466" width="420" height="48"/>
-      <!-- Data Rekap (Output Parallelogram) -->
-      <polygon points="180,536 400,536 380,574 160,574"/>
-      <!-- END -->
-      <rect x="210" y="596" width="140" height="34" rx="17"/>
-    </g>
-    <g stroke="#000" stroke-width="1.3" fill="none" marker-end="url(#ah2)">
-      <line x1="280" y1="46" x2="280" y2="67"/>
-      <line x1="280" y1="106" x2="280" y2="127"/>
-      <line x1="280" y1="170" x2="280" y2="191"/>
-      <line x1="280" y1="240" x2="280" y2="261"/>
-      <line x1="280" y1="310" x2="280" y2="331"/>
-      <line x1="280" y1="374" x2="280" y2="395"/>
-      <line x1="280" y1="444" x2="280" y2="465"/>
-      <line x1="280" y1="514" x2="280" y2="535"/>
-      <line x1="280" y1="574" x2="280" y2="595"/>
-    </g>
-    <g fill="#000" stroke="none">
-      <text x="280" y="33" font-weight="bold">Start</text>
-      <text x="280" y="91">Data Transaksi</text>
-      <text x="280" y="153">Pengumpulan dataset transaksi dari basis data POS</text>
-      <text x="280" y="212">Pra-pemrosesan data: filter status transaksi,</text>
-      <text x="280" y="229">eliminasi single item, agregasi keranjang</text>
-      <text x="280" y="282">Pembagian data transaksi: data latih (80%) dan</text>
-      <text x="280" y="299">data uji (20%) secara kronologis</text>
-      <text x="280" y="357">Penerapan algoritma Apriori pada modul server sistem POS</text>
-      <text x="280" y="416">Pengujian dan evaluasi kinerja aturan asosiasi</text>
-      <text x="280" y="433">(variasi parameter, waktu komputasi, perbandingan FP-Growth)</text>
-      <text x="280" y="486">Integrasi sistem dan penyajian rekomendasi</text>
-      <text x="280" y="503">pada antarmuka kasir</text>
-      <text x="280" y="559">Data Rekap</text>
-      <text x="280" y="617" font-weight="bold">END</text>
-    </g>
-  </svg>
+  <p>Subbab ini merinci perancangan sistem penambangan pola pembelian berbasis algoritma Apriori mulai dari masukan data transaksi hingga penyajian rekomendasi pada aplikasi POS yang sudah berjalan. Alur proses perancangan sistem secara keseluruhan digambarkan dalam bentuk diagram alir (<i>flowchart</i>) pada Gambar III.2.</p>
+  <div class="fig-block">
+    <img src="assets/gambar_III_2_sistem.png" alt="Diagram alir perancangan sistem" style="width: 82%; height: auto; display: block; margin: 0 auto 4pt;">
+    <div class="caption-g"><b>Gambar III.2</b>&nbsp;&nbsp;Diagram alir (<i>flowchart</i>) perancangan sistem.</div>
   </div>
-  <div class="caption-g"><b>Gambar III.2</b>&nbsp;&nbsp;Diagram alir (<i>flowchart</i>) perancangan sistem.</div>
-  <p>Sebagaimana ditunjukkan pada Gambar III.2, diagram alir perancangan sistem menggunakan simbol <i>flowchart</i> standar, yaitu terminator (oval) untuk memulai (<i>Start</i>) dan mengakhiri (<i>END</i>) alur, jajar genjang sebagai masukan (<i>Data Transaksi</i>) dan keluaran (<i>Data Rekap</i>), serta persegi panjang yang merepresentasikan rangkaian proses teknis mulai dari ekstraksi basis data POS, pra-pemrosesan, pembagian data 80:20, penerapan algoritma Apriori, evaluasi kinerja beserta perbandingan terhadap FP-Growth, hingga integrasi rekomendasi pada antarmuka kasir. Penjabaran rinci setiap tahapan disajikan pada subbab berikut.</p>
+  <p>Sebagaimana ditunjukkan pada Gambar III.2, diagram alir perancangan sistem menggunakan simbol <i>flowchart</i> standar, yaitu terminator (oval) untuk memulai (<i>Mulai</i>) dan mengakhiri (<i>Selesai</i>) alur, jajar genjang sebagai masukan (<i>Data Transaksi POS Velco Pro Shop</i>) dan keluaran (<i>Aturan Asosiasi &amp; Rekomendasi Produk</i>), serta persegi panjang yang merepresentasikan rangkaian proses teknis mulai dari ekstraksi <i>dataset</i> transaksi (&gt; 100 nota <i>multi-item</i>), pra-pemrosesan, pembagian data 80:20, penerapan dan <i>tuning</i> algoritma Apriori, evaluasi data uji 20% (<i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>), hingga penyimpanan aturan ke basis data dan penyajian kartu rekomendasi pada layar kasir. Penjabaran rinci setiap tahapan disajikan pada subbab berikut.</p>
 
-  <h4>3.3.1. Pengumpulan Data (Dataset Transaksi)</h4>
-  <p>Data penelitian diperoleh langsung dari basis data relasional sistem POS Toko Velco Pro Shop. Entitas data yang diambil bersumber dari tabel <code>transactions</code> (nomor nota, tanggal transaksi, status nota, total belanja) dan tabel <code>transaction_items</code> (nomor nota, ID produk, nama produk, kuantitas, harga satuan). Untuk saat ini, periode pengambilan data mencakup seluruh riwayat transaksi penjualan pada periode operasional berjalan sejak sistem POS mulai dioperasikan hingga Desember 2026, dengan jumlah dataset yang telah terekam dan tervalidasi sebagai keranjang belanja sebanyak 189 nota transaksi. Mengingat aplikasi POS digunakan secara berkelanjutan dalam operasional harian toko, cakupan periode dan jumlah transaksi pada dataset dapat terus diperbarui mengikuti akumulasi catatan penjualan terbaru hingga tahap pengujian akhir Tugas Akhir.</p>
+  <h4>3.3.1. Pengumpulan Data (<i>Dataset</i> Transaksi)</h4>
+  <p>Data penelitian diperoleh langsung dari basis data relasional sistem POS Toko <i>Velco Pro Shop</i>, tepatnya dari tabel <code>transactions</code> (nomor nota, tanggal transaksi, status nota, total belanja) dan tabel <code>transaction_items</code> (nomor nota, ID produk, kuantitas, harga satuan). Pada tahap observasi awal saat penyusunan proposal (periode hingga awal Desember 2026), tercatat sebanyak 189 nota transaksi awal, yang mana setelah penyaringan nota berstatus tunggal (<i>single-item</i>) tersisa 76 nota <i>multi-item</i> sehingga baru menghasilkan 3 aturan awal pada pengujian pendahuluan.</p>
+  <p>Menindaklanjuti evaluasi kecukupan data bersama dosen pembimbing dan penguji, jumlah 76 nota <i>multi-item</i> tersebut belum memadai untuk menghasilkan variasi aturan yang representatif maupun evaluasi data uji 20% yang stabil. Oleh karena itu, pada tahap pelaksanaan Tugas Akhir ditetapkan syarat kecukupan <i>dataset</i> minimal <b>lebih dari 100 nota transaksi <i>multi-item</i> valid</b> (dengan target pengumpulan sebesar 150 hingga 300 nota <i>multi-item</i> valid). Mengingat sistem POS berjalan secara aktif dalam operasional harian toko, pengambilan data dilakukan secara berkelanjutan hingga batas waktu (<i>cut-off</i>) pengumpulan data yang disepakati bersama dosen pembimbing sebelum tahap analisis akhir dijalankan.</p>
 
-  <h4>3.3.2. Pra-pemrosesan Data (Data Preprocessing)</h4>
+  <h4>3.3.2. Pra-pemrosesan Data (<i>Data Preprocessing</i>)</h4>
   <p>Tahap pra-pemrosesan data bertujuan menyaring dan mentransformasi data mentah menjadi bentuk transaksi keranjang belanja (<i>market basket</i>) yang valid. Langkah-langkah pra-pemrosesan meliputi:</p>
   <ol>
-    <li><b>Pembersihan data (Data Cleaning):</b> Memfilter transaksi yang berstatus selesai/lunas dan membuang transaksi yang dibatalkan (<i>void</i>).</li>
-    <li><b>Penyaringan transaksi tunggal:</b> Mengeliminasi transaksi yang hanya memuat satu jenis barang, karena analisis aturan asosiasi mensyaratkan minimal dua produk yang berbeda untuk membentuk relasi anteseden dan konsekuen.</li>
-    <li><b>Agregasi varian produk:</b> Menggabungkan varian produk yang sejenis ke produk induknya (misalnya varian ukuran ketebalan stik atau warna sarung tangan) agar tidak memecah frekuensi kemunculan item.</li>
-    <li><b>Transformasi keranjang belanja:</b> Mengelompokkan daftar produk berdasarkan ID nota sehingga setiap baris data merepresentasikan satu keranjang transaksi belanja unik {item<sub>1</sub>, item<sub>2</sub>, ..., item<sub>n</sub>}.</li>
+    <li><b>Pembersihan data (<i>Data Cleaning</i>):</b> Memfilter transaksi yang berstatus selesai/lunas (<code>COMPLETED</code>) dan membuang transaksi yang dibatalkan (<code>VOID</code>).</li>
+    <li><b>Penyaringan transaksi tunggal (<i>Single-Item Filtering</i>):</b> Mengeliminasi nota transaksi yang hanya memuat satu jenis produk, karena analisis aturan asosiasi mensyaratkan minimal dua jenis produk berbeda dalam satu keranjang untuk membentuk relasi <i>antecedent</i> dan <i>consequent</i>.</li>
+    <li><b>Agregasi varian produk:</b> Menggabungkan varian produk sejenis (seperti perbedaan warna atau ukuran) ke produk induknya berdasarkan atribut <code>product_id</code> atau <code>apriori_group_name</code> agar tidak memecah frekuensi kemunculan item. Selain itu, kuantitas pembelian (<i>quantity</i>) dikonversi menjadi representasi keberadaan biner (ada/tidak ada item dalam satu nota) sesuai karakteristik <i>market basket analysis</i>.</li>
+    <li><b>Transformasi keranjang belanja:</b> Mengelompokkan daftar produk unik berdasarkan ID nota sehingga setiap baris data merepresentasikan satu keranjang transaksi belanja {item<sub>1</sub>, item<sub>2</sub>, …, item<sub>n</sub>} dengan <i>n</i> ≥ 2.</li>
   </ol>
 
-  <h4>3.3.3. Pembagian Data (Data Splitting 80:20)</h4>
-  <p>Dataset yang telah bersih dibagi menjadi dua bagian, yaitu data latih (<i>training data</i>) sebesar 80% dan data uji (<i>testing data</i>) sebesar 20%. Pembagian data dilakukan secara kronologis berdasarkan urutan waktu transaksi untuk mensimulasikan kondisi riil operasional toko, yaitu data transaksi masa lalu digunakan untuk membentuk aturan asosiasi, sedangkan data transaksi periode berikutnya digunakan untuk mengevaluasi ketepatan rekomendasi.</p>
-  <p>Dasar ilmiah pemilihan rasio pembagian 80:20 mengacu pada prinsip empiris Pareto dan kajian teoritis pemodelan <i>data mining</i> oleh Joseph (2022) serta Sivakumar et al. (2024), yang menyatakan bahwa rasio pembagian 80% data latih dan 20% data uji merupakan proporsi optimal untuk menjaga keseimbangan antara kecukupan frekuensi kemunculan pola pada data latih dan keandalan validasi generalisasi pada data uji.</p>
+  <h4>3.3.3. Pembagian Data (<i>Data Splitting</i> 80:20) dan Penggunaan Data Uji</h4>
+  <p><i>Dataset</i> transaksi <i>multi-item</i> yang telah bersih (lebih dari 100 nota valid) diurutkan berdasarkan waktu transaksi (<code>created_at</code>) lalu dibagi secara kronologis menjadi dua bagian, yaitu <b>data latih (<i>training data</i>) sebesar 80%</b> dan <b>data uji (<i>testing data</i>) sebesar 20%</b>. Pembagian kronologis dipilih untuk mensimulasikan kondisi riil operasional toko, yaitu pola belanja masa lalu digunakan untuk membangun aturan asosiasi, sedangkan nota transaksi pada periode berikutnya digunakan untuk menguji ketepatan rekomendasi. Pemilihan rasio pembagian 80:20 mengikuti landasan evaluasi pada Bab II untuk menjaga keseimbangan antara kecukupan frekuensi pola pada data latih dan keandalan validasi pada data uji.</p>
+  <p>Secara teknis, karena algoritma Apriori merupakan metode penambangan asosiasi (<i>unsupervised</i>) yang tidak memiliki label kelas seperti klasifikasi, mekanisme penggunaan data uji 20% dirancang mengikuti protokol evaluasi rekomendasi berbasis keranjang belanja (<i>basket-split / next-item evaluation</i>) sesuai formulasi evaluasi rekomendasi pada Bab II dengan tahapan berikut:</p>
+  <ol>
+    <li>Seluruh aturan asosiasi valid (<i>X</i> ⇒ <i>Y</i> dengan <i>support</i> ≥ <i>min. support</i>, <i>confidence</i> ≥ <i>min. confidence</i>, dan <i>lift ratio</i> &gt; 1) ditambang semata-mata dari <b>80% data latih</b> tanpa menyentuh data uji.</li>
+    <li>Setiap nota transaksi <i>t</i> pada <b>20% data uji</b> (yang berisi minimal dua produk berbeda) dievaluasi untuk menguji kemampuan sistem menebak <i>"item apa yang akan dibeli berikutnya"</i>. Sebagian item pada nota uji yang cocok dengan sisi kiri (<i>antecedent</i> <i>X</i>) aturan dijadikan item pemicu (<i>query basket</i>), sedangkan sisa item lain yang benar-benar dibeli pada nota uji tersebut diperlakukan sebagai target aktual (<i>ground truth</i> <i>R</i><sub>t</sub>).</li>
+    <li>Dari seluruh aturan yang terpicu oleh item pemicu tersebut, sistem mengurutkan produk rekomendasi (<i>consequent</i> <i>Y</i>) berdasarkan nilai <i>confidence</i> dan <i>lift ratio</i> tertinggi, lalu mengambil daftar rekomendasi <b>Top-<i>K</i></b> (misalnya <i>K</i> = 1, 3, dan 5), dilambangkan sebagai <i>L</i><sub>t</sub>(<i>K</i>).</li>
+    <li>Daftar rekomendasi <i>L</i><sub>t</sub>(<i>K</i>) dicocokkan terhadap item target aktual <i>R</i><sub>t</sub> pada nota uji untuk menghitung apakah rekomendasi tepat sasaran (<i>hit</i>), berapa proporsi tebakan yang tepat (<i>Precision@K</i>), berapa proporsi item aktual yang berhasil ditebak (<i>Recall@K</i>), serta nilai keseimbangannya (<i>F1-Score@K</i>) menggunakan Persamaan (II.4) hingga Persamaan (II.7).</li>
+  </ol>
 
   <h4>3.3.4. Penerapan Algoritma Apriori</h4>
-  <p>Penerapan algoritma Apriori pada modul analitik server bertugas menemukan himpunan pola kombinasi produk yang sering dibeli bersamaan (<i>frequent itemsets</i>) serta membentuk aturan asosiasi. Pada tahapan ini, perhitungan matematis mengacu langsung pada formulasi teoritis yang telah dibahas pada Bab II, yaitu:</p>
+  <p>Penerapan algoritma Apriori pada modul analitik server bertugas menemukan seluruh <i>frequent itemset</i> serta membentuk aturan asosiasi dari 80% data latih. Pada tahapan ini, perhitungan matematis mengacu langsung pada formulasi teoritis yang telah dibahas pada Bab II, yaitu:</p>
   <ol>
-    <li>Penghitungan nilai frekuensi kemunculan kombinasi produk (<i>support</i>) pada setiap iterasi pembentukan kandidat <i>k-itemset</i> mengacu pada <b>Persamaan (II.1)</b>. Itemset yang nilainya berada di bawah ambang batas <i>minimum support</i> dipangkas sesuai prinsip Apriori.</li>
+    <li>Penghitungan nilai frekuensi kemunculan kombinasi produk (<i>support</i>) pada setiap iterasi pembentukan kandidat <i>k-itemset</i> mengacu pada <b>Persamaan (II.1)</b>. Setiap <i>itemset</i> yang nilainya berada di bawah ambang batas <i>minimum support</i> dipangkas sesuai sifat Apriori.</li>
     <li>Pembentukan aturan implikasi asosiasi <i>X</i> ⇒ <i>Y</i> dan penghitungan derajat kepastian (<i>confidence</i>) dilakukan dengan menerapkan <b>Persamaan (II.2)</b>. Aturan yang tidak memenuhi ambang batas <i>minimum confidence</i> dieliminasi.</li>
-    <li>Pengukuran kekuatan korelasi dan penyaringan aturan non-kebetulan dihitung menggunakan metrik <i>lift ratio</i> berdasarkan <b>Persamaan (II.3)</b>. Hanya aturan yang menghasilkan nilai <i>lift</i> &gt; 1 yang disimpan sebagai aturan rekomendasi valid.</li>
+    <li>Pengukuran kekuatan korelasi dan penyaringan aturan non-kebetulan dihitung menggunakan metrik <i>lift ratio</i> berdasarkan <b>Persamaan (II.3)</b>. Hanya aturan yang menghasilkan nilai <i>lift</i> &gt; 1 yang disimpan ke basis data sebagai aturan rekomendasi valid.</li>
   </ol>
 
   <h4>3.3.5. Pengujian dan Evaluasi Kinerja</h4>
-  <p>Untuk menjawab rumusan masalah mengenai kinerja algoritma Apriori pada sistem POS Toko Velco Pro Shop, dilakukan pengujian terfokus pada dua aspek utama, yaitu variasi ambang batas parameter dan waktu komputasi (<i>execution time</i>), sebagaimana dirinci pada Tabel III.2.</p>
+  <p>Untuk menjawab rumusan masalah mengenai kinerja algoritma Apriori dalam menghasilkan rekomendasi produk pada sistem POS Toko <i>Velco Pro Shop</i>, dilakukan dua skenario pengujian utama, yaitu pengujian penentuan ambang batas parameter (<i>minimum support</i>, <i>minimum confidence</i>, dan <i>lift ratio</i> &gt; 1) serta pengujian akurasi rekomendasi pada data uji 20% menggunakan metrik <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>, sebagaimana dirinci pada Tabel III.2.</p>
   <div class="table-block">
   <div class="caption-t"><b>Tabel III.2</b>&nbsp;&nbsp;Skenario pengujian dan evaluasi kinerja algoritma Apriori.</div>
   <table>
-    <tr><th style="width:5%">No</th><th style="width:24%">Skenario Pengujian</th><th>Metode dan Cara Pengujian</th><th style="width:24%">Parameter &amp; Kriteria Berhasil</th></tr>
-    <tr><td class="c">1</td><td>Pengujian variasi ambang batas parameter</td><td>Menjalankan algoritma Apriori dengan menguji variasi nilai <i>minimum support</i> (rentang 2% hingga 10%) dan <i>minimum confidence</i> (rentang 20% hingga 80%) untuk menganalisis jumlah aturan asosiasi yang terbentuk serta sebaran nilai <i>lift ratio</i>.</td><td>Ditemukan batas parameter optimal yang menghasilkan aturan asosiasi valid dengan nilai <i>lift</i> &gt; 1 tanpa menimbulkan <i>rule explosion</i>.</td></tr>
-    <tr><td class="c">2</td><td>Pengujian waktu komputasi (<i>Execution Time</i>)</td><td>Mengukur durasi waktu eksekusi penambangan data algoritma Apriori pada server (dalam satuan milidetik) mulai dari pembentukan <i>frequent itemset</i> hingga pembentukan aturan asosiasi pada variasi ambang parameter dan jumlah transaksi.</td><td>Waktu komputasi efisien (&lt; 1000 ms) pada beban data transaksi operasional toko.</td></tr>
+    <tr><th style="width:5%">No</th><th style="width:24%">Skenario Pengujian</th><th>Metode dan Cara Pengujian</th><th style="width:25%">Parameter &amp; Kriteria Berhasil</th></tr>
+    <tr><td class="c">1</td><td>Pengujian penentuan <i>minimum support</i>, <i>minimum confidence</i>, dan <i>lift ratio</i></td><td>Melakukan <i>tuning</i> kombinasi ambang batas <i>minimum support</i> (rentang 2% hingga 10%) dan <i>minimum confidence</i> (rentang 20% hingga 80%) disertai penyaringan <i>lift ratio</i> &gt; 1 pada 80% data latih untuk mengamati jumlah <i>frequent itemset</i>, jumlah aturan valid, dan sebaran nilai <i>lift</i>.</td><td>Diperoleh kombinasi ambang optimal yang menghasilkan aturan asosiasi valid (<i>lift</i> &gt; 1) secara representatif tanpa menimbulkan <i>rule explosion</i> maupun kekosongan aturan.</td></tr>
+    <tr><td class="c">2</td><td>Pengujian kinerja rekomendasi pada data uji (20%)</td><td>Menguji aturan asosiasi hasil data latih terhadap 20% data uji kronologis dengan protokol <i>basket-split</i> pada nilai <i>K</i> = 1, 3, dan 5 untuk menghitung <i>Hit Rate@K</i> (Persamaan II.4), <i>Precision@K</i> (Persamaan II.5), <i>Recall@K</i> (Persamaan II.6), dan <i>F1-Score@K</i> (Persamaan II.7).</td><td>Diperoleh nilai <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i> yang terukur guna membuktikan ketepatan sistem dalam menebak produk pelengkap yang dibeli pelanggan.</td></tr>
   </table>
   </div>
-  <p>Berdasarkan Tabel III.2, pengujian variasi ambang batas parameter pada skenario pertama bertujuan mengidentifikasi sensitivitas algoritma Apriori terhadap perubahan nilai <i>minimum support</i> dan <i>minimum confidence</i>. Apabila ambang batas terlalu rendah, sistem berpotensi memunculkan aturan yang terlalu banyak dan kurang relevan (<i>rule explosion</i>), sedangkan ambang batas yang terlalu tinggi dapat menghilangkan pola produk pelengkap yang penting. Sementara itu, skenario kedua mengukur waktu komputasi (<i>execution time</i>) untuk memastikan bahwa eksekusi iteratif Apriori tetap responsif saat dijalankan secara langsung di server aplikasi POS.</p>
+  <p>Berdasarkan Tabel III.2, pengujian pertama berperan penting untuk menemukan ambang batas parameter yang paling sesuai dengan karakteristik transaksi ritel biliar: ambang batas terlalu rendah berpotensi memicu ledakan aturan yang tidak relevan (<i>rule explosion</i>), sedangkan ambang batas terlalu tinggi berisiko menghilangkan pasangan produk komplementer yang bernilai bisnis. Pengujian kedua secara langsung memvalidasi kualitas tebakan rekomendasi pada data uji 20% yang belum pernah dilihat saat pelatihan aturan.</p>
 
-  <p>Guna mengevaluasi kinerja algoritma Apriori secara lebih objektif dan komprehensif, penelitian ini turut menggunakan algoritma <i>Frequent Pattern Growth</i> (FP-Growth) sebagai algoritma pembanding (<i>benchmark</i>) pada dataset transaksi dan konfigurasi parameter yang identik. Rancangan skenario pengujian untuk algoritma pembanding FP-Growth disajikan pada Tabel III.3.</p>
+  <p>Untuk menjabarkan evaluasi kinerja rekomendasi pada data uji 20% secara terstruktur, rancangan matriks pengukuran metrik <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i> pada variasi jumlah rekomendasi teratas (Top-<i>K</i> dengan <i>K</i> = 1, 3, dan 5) dirumuskan pada Tabel III.3.</p>
   <div class="table-block">
-  <div class="caption-t"><b>Tabel III.3</b>&nbsp;&nbsp;Skenario pengujian kinerja algoritma pembanding FP-Growth.</div>
+  <div class="caption-t"><b>Tabel III.3</b>&nbsp;&nbsp;Matriks evaluasi metrik rekomendasi pada data uji (20%).</div>
   <table>
-    <tr><th style="width:5%">No</th><th style="width:24%">Skenario Pengujian</th><th>Metode dan Cara Pengujian</th><th style="width:24%">Parameter &amp; Kriteria Berhasil</th></tr>
-    <tr><td class="c">1</td><td>Pengujian variasi ambang batas parameter (FP-Growth)</td><td>Menjalankan algoritma FP-Growth melalui pembangunan struktur pohon <i>FP-Tree</i> menggunakan variasi nilai <i>minimum support</i> (rentang 2% hingga 10%) dan <i>minimum confidence</i> (rentang 20% hingga 80%) yang identik dengan skenario Apriori.</td><td>Terbentuk himpunan aturan asosiasi lengkap beserta nilai <i>support</i>, <i>confidence</i>, dan <i>lift ratio</i> dari <i>FP-Tree</i> pada setiap kombinasi parameter.</td></tr>
-    <tr><td class="c">2</td><td>Pengujian waktu komputasi (<i>Execution Time</i> FP-Growth)</td><td>Mengukur durasi waktu eksekusi penambangan pola pada algoritma FP-Growth (dalam satuan milidetik) mulai dari konstruksi <i>FP-Tree</i>, ekstraksi <i>conditional pattern base</i>, hingga pembentukan aturan asosiasi pada beban data yang sama.</td><td>Diperoleh catatan durasi eksekusi FP-Growth sebagai pembanding efisiensi komputasi tanpa pembangkitan kandidat (<i>candidate generation</i>).</td></tr>
+    <tr><th style="width:5%">No</th><th style="width:19%">Metrik Evaluasi</th><th style="width:16%">Rujukan Rumus</th><th style="width:32%">Aspek Kinerja yang Diukur</th><th style="width:28%">Interpretasi &amp; Target Evaluasi</th></tr>
+    <tr><td class="c">1</td><td><i>Hit Rate@K</i> (<i>K</i> = 1, 3, 5)</td><td class="c">Persamaan (II.4)</td><td>Proporsi nota pada data uji 20% yang berhasil memperoleh minimal satu produk rekomendasi yang benar-benar dibeli pelanggan.</td><td>Semakin mendekati 1 (100%), semakin sering sistem berhasil menebak produk pelengkap yang tepat di layar kasir.</td></tr>
+    <tr><td class="c">2</td><td><i>Precision@K</i> (<i>K</i> = 1, 3, 5)</td><td class="c">Persamaan (II.5)</td><td>Rasio ketepatan daftar rekomendasi, yaitu berapa banyak item dari <i>K</i> saran teratas yang benar-benar cocok dengan isi aktual nota uji.</td><td>Mengukur minimnya saran yang meleset agar rekomendasi di layar kasir relevan dan tidak mengganggu alur transaksi.</td></tr>
+    <tr><td class="c">3</td><td><i>Recall@K</i> (<i>K</i> = 1, 3, 5)</td><td class="c">Persamaan (II.6)</td><td>Cakupan rekomendasi, yaitu proporsi seluruh produk target aktual dalam nota uji yang berhasil dicakup oleh daftar rekomendasi Top-<i>K</i>.</td><td>Mengukur kelengkapan sistem dalam menangkap seluruh potensi produk pelengkap yang dibutuhkan pelanggan.</td></tr>
+    <tr><td class="c">4</td><td><i>F1-Score@K</i> (<i>K</i> = 1, 3, 5)</td><td class="c">Persamaan (II.7)</td><td>Rata-rata harmonik antara <i>Precision@K</i> dan <i>Recall@K</i> sebagai indikator tunggal keseimbangan ketepatan dan cakupan rekomendasi.</td><td>Menjadi acuan utama pemilihan kombinasi ambang <i>minimum support</i>, <i>minimum confidence</i>, dan nilai <i>K</i> paling optimal.</td></tr>
   </table>
   </div>
-  <p>Sebagaimana dijelaskan pada Tabel III.3, algoritma FP-Growth diuji dengan skenario yang sejajar terhadap Apriori. Perbedaan mendasarnya terletak pada mekanisme internal FP-Growth yang memadatkan data transaksi ke dalam struktur pohon <i>FP-Tree</i> melalui dua kali pemindaian basis data tanpa melakukan pembangkitan kandidat <i>itemset</i> secara berulang. Pengujian ini menghasilkan tolok ukur empiris untuk membandingkan konsistensi aturan dan kecepatan pemrosesan kedua metode pada data transaksi Toko Velco Pro Shop.</p>
+  <p>Melalui kerangka evaluasi pada Tabel III.2 dan Tabel III.3, penilaian kinerja algoritma Apriori berfokus penuh pada kualitas aturan asosiasi (<i>support</i>, <i>confidence</i>, dan <i>lift ratio</i> &gt; 1) serta validitas tebakan produk berikutnya pada 20% data uji melalui metrik <i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, dan <i>F1-Score@K</i>.</p>
 
-  <p>Selanjutnya, hasil pengujian dari kedua algoritma tersebut akan dianalisis secara komparatif menggunakan kerangka matriks perbandingan sebagaimana dirumuskan pada Tabel III.4.</p>
+  <h4>3.3.6. Perancangan Basis Data</h4>
+  <p>Penelitian ini tidak membangun sistem POS dari awal, melainkan menambahkan modul penambangan aturan asosiasi dan fitur rekomendasi produk ke dalam aplikasi POS web <i>Velco Pro Shop</i> yang sudah berjalan berbasis PostgreSQL dan Prisma ORM. Oleh karena itu, perancangan basis data dipisahkan secara jelas antara tabel dan kolom yang <b>sudah ada (<i>existing</i>)</b> sebagai sumber <i>dataset</i> transaksi dengan tabel dan kolom <b>baru</b> yang ditambahkan untuk mendukung penyimpanan parameter pengujian, evaluasi data uji, dan aturan rekomendasi Apriori.</p>
+  <p>Struktur tabel dan kolom basis data <i>existing</i> yang digunakan dalam proses ekstraksi data transaksi dan referensi katalog produk disajikan pada Tabel III.4.</p>
   <div class="table-block">
-  <div class="caption-t"><b>Tabel III.4</b>&nbsp;&nbsp;Perbandingan evaluasi kinerja algoritma Apriori dan FP-Growth.</div>
+  <div class="caption-t"><b>Tabel III.4</b>&nbsp;&nbsp;Struktur tabel dan kolom basis data <i>existing</i> sistem POS.</div>
   <table>
-    <tr><th style="width:5%">No</th><th style="width:21%">Aspek Pembanding</th><th style="width:24%">Algoritma Apriori</th><th style="width:24%">Algoritma FP-Growth</th><th style="width:26%">Tujuan Analisis Perbandingan</th></tr>
-    <tr><td class="c">1</td><td>Variasi parameter &amp; jumlah aturan (<i>Min. Support</i> 2%–10%, <i>Min. Confidence</i> 20%–80%)</td><td>Pembangkitan kandidat iteratif (<i>L</i><sub>1</sub>, <i>L</i><sub>2</sub>, …, <i>L</i><sub>k</sub>) disertai pemangkasan kandidat berbasis ambang <i>support</i>.</td><td>Ekstraksi pola langsung dari struktur kompresi <i>FP-Tree</i> tanpa pembangkitan kandidat berulang.</td><td>Memverifikasi konsistensi jumlah aturan yang terbentuk serta kesamaan nilai <i>support</i> dan <i>confidence</i> pada konfigurasi parameter yang identik.</td></tr>
-    <tr><td class="c">2</td><td>Kualitas aturan asosiasi (<i>Lift Ratio</i> &gt; 1)</td><td>Penyaringan aturan dengan nilai <i>lift</i> &gt; 1 sebagai dasar strategi <i>bundling</i> dan <i>cross-selling</i> kasir.</td><td>Penyaringan aturan dengan nilai <i>lift</i> &gt; 1 pada himpunan transaksi dan parameter yang sama.</td><td>Memastikan kualitas korelasi aturan rekomendasi yang dihasilkan Apriori tervalidasi dan konsisten lintas algoritma.</td></tr>
-    <tr><td class="c">3</td><td>Waktu komputasi (<i>Execution Time</i> dalam ms)</td><td>Pengukuran total waktu pemindaian basis data berulang pada setiap iterasi kandidat hingga menghasilkan aturan.</td><td>Pengukuran total waktu konstruksi <i>FP-Tree</i> dan penelusuran rekursif <i>conditional pattern base</i> hingga menghasilkan aturan.</td><td>Mengetahui selisih kecepatan eksekusi kedua algoritma pada skala transaksi Toko Velco Pro Shop guna menilai efisiensi integrasi di server POS.</td></tr>
+    <tr><th style="width:20%">Nama Tabel (<i>Existing</i>)</th><th style="width:26%">Kolom Utama (<i>Existing</i>)</th><th style="width:16%">Tipe Data</th><th>Peran dalam Penerapan Algoritma Apriori</th></tr>
+    <tr><td><code>categories</code></td><td><code>id</code> (PK), <code>tenant_id</code> (FK), <code>name</code></td><td>UUID, VARCHAR</td><td>Menyimpan kategori produk biliar (meja, stik, bola &amp; aksesoris, <i>case</i>) sebagai referensi klasifikasi hasil analisis.</td></tr>
+    <tr><td><code>products</code></td><td><code>id</code> (PK), <code>tenant_id</code> (FK), <code>category_id</code> (FK), <code>sku</code>, <code>name</code>, <code>selling_price</code>, <code>stock</code>, <code>is_active</code></td><td>UUID, VARCHAR, FLOAT, BOOLEAN</td><td>Menjadi himpunan master produk (<i>I</i>). Kolom <code>stock</code> dan <code>is_active</code> dipakai untuk menyaring agar produk stok kosong tidak direkomendasikan di kasir.</td></tr>
+    <tr><td><code>transactions</code></td><td><code>id</code> (PK), <code>tenant_id</code> (FK), <code>receipt_number</code>, <code>total_amount</code>, <code>status</code>, <code>payment_status</code>, <code>created_at</code></td><td>UUID, VARCHAR, FLOAT, TIMESTAMP</td><td>Menyimpan kepala nota transaksi. Kolom <code>status</code> dipakai untuk memfilter nota <code>COMPLETED</code> (membuang <code>VOID</code>), sedangkan <code>created_at</code> menjadi acuan pembagian kronologis 80:20.</td></tr>
+    <tr><td><code>transaction_items</code></td><td><code>id</code> (PK), <code>transaction_id</code> (FK), <code>product_id</code> (FK), <code>quantity</code>, <code>price_at_time</code>, <code>subtotal</code>, <code>variant_id</code>, <code>variant_name</code></td><td>UUID, FLOAT, VARCHAR</td><td>Menyimpan rincian item dalam setiap nota untuk membentuk keranjang belanja <i>multi-item</i> berdasarkan pengelompokan <code>transaction_id</code> dan <code>product_id</code> induk.</td></tr>
   </table>
   </div>
-  <p>Melalui rancangan perbandingan pada Tabel III.4, evaluasi kinerja tidak hanya menilai keberhasilan algoritma Apriori secara mandiri, melainkan juga menguji keselarasan hasil serta mengukur <i>trade-off</i> efisiensi komputasinya terhadap FP-Growth. Pada kombinasi <i>minimum support</i> dan <i>minimum confidence</i> yang sama, kedua algoritma diharapkan menghasilkan himpunan aturan asosiasi dan nilai <i>lift ratio</i> yang konsisten, sementara pengukuran waktu komputasi akan mengungkap apakah selisih durasi eksekusi antara Apriori dan FP-Growth signifikan pada skala transaksi operasional Toko Velco Pro Shop.</p>
 
-  <h4>3.3.6. Integrasi Sistem dengan Aplikasi POS Web</h4>
-  <p>Integrasi algoritma Apriori dengan aplikasi POS web dibangun di atas arsitektur <i>three-tier</i>, yaitu lapisan basis data (PostgreSQL dan Prisma ORM), lapisan server (Node.js, Express, dan TypeScript) yang memuat modul penambangan Apriori, serta lapisan klien (React) yang terdiri atas menu analisis <i>back-office</i> dan layar kasir. Alur proses integrasi tersebut digambarkan dalam bentuk diagram alir (<i>flowchart</i>) pada Gambar III.3.</p>
-  <div style="page-break-inside: avoid; margin: 8pt 0;">
-  <svg viewBox="0 0 640 640" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Times New Roman, serif" font-size="12" text-anchor="middle">
-    <defs>
-      <marker id="ah3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#000"/></marker>
-    </defs>
-    <g fill="#fff" stroke="#000" stroke-width="1.3">
-      <!-- ===== KOLOM KIRI: Pembentukan aturan (Back-office) ===== -->
-      <rect x="95" y="16" width="150" height="38" rx="19"/>
-      <polygon points="75,80 285,80 265,124 55,124"/>
-      <rect x="60" y="150" width="220" height="44"/>
-      <path d="M70,228 a100,9 0 0,0 200,0 a100,9 0 0,0 -200,0 v40 a100,9 0 0,0 200,0 v-40"/>
-      <rect x="60" y="304" width="220" height="44"/>
-      <rect x="60" y="374" width="220" height="44"/>
-      <polygon points="170,444 280,486 170,528 60,486"/>
-      <rect x="60" y="554" width="220" height="40"/>
-      <circle cx="170" cy="622" r="13"/>
-      <!-- ===== KOLOM KANAN: Rekomendasi kasir ===== -->
-      <circle cx="470" cy="30" r="13"/>
-      <polygon points="380,70 590,70 570,114 360,114"/>
-      <rect x="360" y="140" width="220" height="44"/>
-      <rect x="360" y="210" width="220" height="44"/>
-      <polygon points="470,280 580,322 470,364 360,322"/>
-      <rect x="360" y="390" width="220" height="44"/>
-      <polygon points="380,460 590,460 570,504 360,504"/>
-      <rect x="395" y="530" width="150" height="38" rx="19"/>
-    </g>
-    <!-- Garis & panah -->
-    <g stroke="#000" stroke-width="1.3" fill="none" marker-end="url(#ah3)">
-      <line x1="170" y1="54" x2="170" y2="79"/>
-      <line x1="170" y1="124" x2="170" y2="149"/>
-      <line x1="170" y1="194" x2="170" y2="218"/>
-      <line x1="170" y1="278" x2="170" y2="303"/>
-      <line x1="170" y1="348" x2="170" y2="373"/>
-      <line x1="170" y1="418" x2="170" y2="443"/>
-      <line x1="170" y1="528" x2="170" y2="553"/>
-      <line x1="170" y1="594" x2="170" y2="608"/>
-      <polyline points="60,486 30,486 30,396 59,396"/>
-      <line x1="470" y1="43" x2="470" y2="69"/>
-      <line x1="470" y1="114" x2="470" y2="139"/>
-      <line x1="470" y1="184" x2="470" y2="209"/>
-      <line x1="470" y1="254" x2="470" y2="279"/>
-      <line x1="470" y1="364" x2="470" y2="389"/>
-      <line x1="470" y1="434" x2="470" y2="459"/>
-      <line x1="470" y1="504" x2="470" y2="529"/>
-      <polyline points="580,322 615,322 615,92 581,92"/>
-    </g>
-    <!-- Teks -->
-    <g fill="#000" stroke="none">
-      <text x="170" y="39" font-weight="bold">MULAI</text>
-      <text x="170" y="99">Input: admin menentukan</text><text x="170" y="114">min. support &amp; min. confidence</text>
-      <text x="170" y="168">Kirim request ke endpoint</text><text x="170" y="184">/api/analytics/association</text>
-      <text x="170" y="252">Ambil data transaksi lunas</text><text x="170" y="267">(transactions &amp; transaction_items)</text>
-      <text x="170" y="322">Pra-pemrosesan data &amp;</text><text x="170" y="338">pembentukan keranjang belanja</text>
-      <text x="170" y="392">Proses Apriori: hitung support,</text><text x="170" y="408">confidence, lift (Pers. II.1–II.3)</text>
-      <text x="170" y="483">confidence ≥ min</text><text x="170" y="498">dan lift &gt; 1?</text>
-      <text x="170" y="578">Simpan aturan asosiasi</text>
-      <text x="170" y="626" font-weight="bold">A</text>
-      <text x="44" y="478" font-size="11">Tidak</text>
-      <text x="186" y="544" font-size="11">Ya</text>
-      <text x="470" y="34" font-weight="bold">A</text>
-      <text x="470" y="89">Input: kasir memindai</text><text x="470" y="104">produk ke keranjang</text>
-      <text x="470" y="158">Frontend kasir mengirim</text><text x="470" y="174">isi keranjang ke server</text>
-      <text x="470" y="228">Cocokkan isi keranjang dengan</text><text x="470" y="244">antecedent aturan tersimpan</text>
-      <text x="470" y="318">Ada aturan</text><text x="470" y="333">yang cocok?</text>
-      <text x="470" y="408">Urutkan consequent berdasarkan</text><text x="470" y="424">confidence &amp; lift tertinggi</text>
-      <text x="470" y="479">Output: tampilkan kartu</text><text x="470" y="494">rekomendasi di layar kasir</text>
-      <text x="470" y="553" font-weight="bold">SELESAI</text>
-      <text x="598" y="314" font-size="11">Tidak</text>
-      <text x="486" y="380" font-size="11">Ya</text>
-    </g>
-  </svg>
+  <p>Selanjutnya, untuk menyimpan riwayat pengujian parameter, hasil metrik evaluasi data uji 20%, serta daftar aturan asosiasi yang akan dikonsumsi secara cepat oleh antarmuka kasir tanpa harus menghitung ulang Apriori setiap kali transaksi berlangsung, dirancang penambahan kolom pada tabel <code>products</code> serta dua tabel baru (<code>apriori_runs</code> dan <code>association_rules</code>) sebagaimana dirinci pada Tabel III.5.</p>
+  <div class="table-block">
+  <div class="caption-t"><b>Tabel III.5</b>&nbsp;&nbsp;Struktur tabel dan kolom baru untuk penerapan algoritma Apriori.</div>
+  <table>
+    <tr><th style="width:20%">Tabel Target</th><th style="width:27%">Kolom Baru yang Ditambahkan</th><th style="width:16%">Tipe Data</th><th>Fungsi &amp; Keterangan</th></tr>
+    <tr><td><code>products</code><br>(<i>Penambahan kolom pada tabel existing</i>)</td><td><code>apriori_group_name</code><br><code>is_recommendable</code></td><td>VARCHAR (<i>nullable</i>)<br>BOOLEAN (<i>default</i> <code>true</code>)</td><td><code>apriori_group_name</code> digunakan untuk mengelompokkan varian produk induk saat pra-pemrosesan; <code>is_recommendable</code> mengatur apakah produk boleh muncul pada kartu rekomendasi kasir.</td></tr>
+    <tr><td><code>apriori_runs</code><br>(<i>Tabel baru</i>)</td><td><code>id</code> (PK), <code>tenant_id</code> (FK), <code>min_support</code>, <code>min_confidence</code>, <code>min_lift</code>, <code>train_count</code>, <code>test_count</code>, <code>hit_rate_k</code>, <code>precision_k</code>, <code>recall_k</code>, <code>f1_score_k</code>, <code>created_at</code></td><td>UUID, FLOAT, INT, TIMESTAMP</td><td>Menyimpan riwayat setiap sesi eksekusi dan <i>tuning</i> parameter Apriori beserta jumlah pembagian nota latih/uji (80:20) dan rekaman skor evaluasi data uji (<i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, <i>F1-Score@K</i>).</td></tr>
+    <tr><td><code>association_rules</code><br>(<i>Tabel baru</i>)</td><td><code>id</code> (PK), <code>run_id</code> (FK), <code>antecedent_ids</code>, <code>consequent_id</code> (FK), <code>support</code>, <code>confidence</code>, <code>lift_ratio</code>, <code>test_hit_count</code>, <code>is_active_pos</code></td><td>UUID, JSONB, FLOAT, INT, BOOLEAN</td><td>Menyimpan aturan asosiasi valid (<i>lift</i> &gt; 1) hasil proses Apriori. Kolom <code>antecedent_ids</code> menyimpan daftar ID produk pemicu, <code>consequent_id</code> merujuk produk rekomendasi pada <code>products.id</code>, <code>test_hit_count</code> mencatat jumlah kecocokan pada data uji, dan <code>is_active_pos</code> mengaktifkan aturan agar tampil di layar kasir.</td></tr>
+  </table>
   </div>
-  <div class="caption-g"><b>Gambar III.3</b>&nbsp;&nbsp;Diagram alir integrasi Apriori pada POS web.</div>
-  <p>Diagram pada Gambar III.3 disusun menggunakan simbol diagram alir standar, yaitu terminator (oval) sebagai titik mulai dan selesai, jajar genjang sebagai masukan dan keluaran data, persegi panjang sebagai proses, belah ketupat sebagai keputusan, silinder sebagai penyimpanan basis data, serta lingkaran berlabel A sebagai konektor antarbagian. Bagian kiri diagram menggambarkan pembentukan aturan asosiasi pada menu <i>back-office</i>: admin menentukan nilai <i>minimum support</i> dan <i>minimum confidence</i>, server mengambil data transaksi dari basis data, melakukan pra-pemrosesan, lalu menjalankan algoritma Apriori berdasarkan Persamaan (II.1), (II.2), dan (II.3). Aturan yang tidak memenuhi <i>minimum confidence</i> atau memiliki <i>lift</i> ≤ 1 dibuang, sedangkan aturan yang lolos disimpan.</p>
-  <p>Bagian kanan diagram menggambarkan pemanfaatan aturan pada layar kasir. Setiap kali kasir memindai produk, isi keranjang dikirim ke server dan dicocokkan dengan <i>antecedent</i> aturan yang tersimpan. Jika tidak ada aturan yang cocok, kasir melanjutkan transaksi seperti biasa. Jika terdapat aturan yang cocok, produk <i>consequent</i> diurutkan berdasarkan nilai <i>confidence</i> dan <i>lift</i> tertinggi, kemudian ditampilkan sebagai kartu rekomendasi di layar kasir.</p>
 
-  <h4>3.3.7. Hasil dan Luaran Rekomendasi Kasir</h4>
-  <p>Luaran utama dari integrasi algoritma ini adalah mekanisme inferensi rekomendasi produk otomatis pada antarmuka kasir. Mekanisme kerja inferensi saat transaksi berlangsung diilustrasikan pada Gambar III.4.</p>
+  <p>Hubungan keterkaitan antar tabel basis data <i>existing</i> dengan tabel dan kolom tambahan untuk modul algoritma Apriori digambarkan melalui skema relasi basis data (ERD) pada Gambar III.3.</p>
+  <div class="fig-block">
+    <img src="assets/gambar_III_3_erd.png" alt="Skema relasi basis data existing dan tabel tambahan Apriori" style="width: 98%; height: auto; display: block; margin: 0 auto 4pt;">
+    <div class="caption-g"><b>Gambar III.3</b>&nbsp;&nbsp;Skema relasi basis data <i>existing</i> dan tabel tambahan Apriori.</div>
+  </div>
+
+  <h4>3.3.7. Integrasi Sistem dengan Aplikasi POS Web</h4>
+  <p>Integrasi algoritma Apriori dengan aplikasi POS web dibangun di atas arsitektur <i>three-tier</i>, yaitu lapisan basis data (PostgreSQL dan Prisma ORM), lapisan server (Node.js, Express, dan TypeScript) yang memuat modul penambangan Apriori, serta lapisan klien (React) yang terdiri atas menu analitik <i>back-office</i> dan layar kasir. Alur proses integrasi tersebut digambarkan dalam bentuk diagram alir (<i>flowchart</i>) pada Gambar III.4.</p>
+  <div class="fig-block">
+    <img src="assets/gambar_III_4_integrasi.png" alt="Diagram alir integrasi Apriori pada POS web" style="width: 98%; height: auto; display: block; margin: 0 auto 4pt;">
+    <div class="caption-g"><b>Gambar III.4</b>&nbsp;&nbsp;Diagram alir integrasi Apriori pada POS web.</div>
+  </div>
+  <p>Diagram pada Gambar III.4 disusun menggunakan simbol diagram alir standar, yaitu terminator (oval) sebagai titik mulai dan selesai, jajar genjang sebagai masukan dan keluaran data, persegi panjang sebagai proses, belah ketupat sebagai keputusan, silinder sebagai penyimpanan basis data, serta lingkaran berlabel A sebagai konektor antarbagian. Bagian kiri diagram menggambarkan pembentukan aturan asosiasi pada menu <i>back-office</i>: admin menentukan nilai <i>minimum support</i> dan <i>minimum confidence</i>, server menarik transaksi lunas dari basis data, melakukan pra-pemrosesan dan pembagian 80:20, lalu menjalankan algoritma Apriori berdasarkan Persamaan (II.1) hingga (II.3). Aturan valid (<i>confidence</i> ≥ ambang dan <i>lift</i> &gt; 1) disimpan ke tabel <code>apriori_runs</code> dan <code>association_rules</code>.</p>
+  <p>Bagian kanan diagram menggambarkan pemanfaatan aturan pada layar kasir. Setiap kali kasir memindai produk, daftar isi keranjang dicocokkan dengan <i>antecedent</i> aturan aktif di tabel <code>association_rules</code> sekaligus memeriksa ketersediaan stok (<code>stock &gt; 0</code>) dan status <code>is_recommendable</code> pada tabel <code>products</code>. Jika terdapat aturan yang cocok, produk <i>consequent</i> diurutkan berdasarkan nilai <i>confidence</i> dan <i>lift ratio</i> tertinggi (Top-<i>K</i>) lalu ditampilkan sebagai kartu rekomendasi di layar kasir.</p>
+
+  <h4>3.3.8. Hasil dan Luaran Rekomendasi Kasir</h4>
+  <p>Luaran utama dari integrasi algoritma ini adalah mekanisme inferensi rekomendasi produk otomatis pada antarmuka kasir. Mekanisme kerja inferensi saat transaksi berlangsung diilustrasikan pada Gambar III.5.</p>
   <div class="fig-block">
     <img src="assets/gambar_III_4.png" alt="Alur inferensi rekomendasi produk di kasir" style="width: 82%; height: auto; display: block; margin: 0 auto 4pt;">
-    <div class="caption-g"><b>Gambar III.4</b>&nbsp;&nbsp;Alur inferensi rekomendasi produk di kasir.</div>
+    <div class="caption-g"><b>Gambar III.5</b>&nbsp;&nbsp;Alur inferensi rekomendasi produk di kasir.</div>
   </div>
-  <p>Sebagaimana diilustrasikan pada Gambar III.4, kartu rekomendasi menyajikan nama produk komplementer beserta nilai tingkat keyakinan (<i>confidence</i>) dan tombol interaktif untuk langsung menambahkan produk ke keranjang belanja nota berjalan.</p>
+  <p>Sebagaimana diilustrasikan pada Gambar III.5, kartu rekomendasi menyajikan nama produk komplementer beserta nilai tingkat keyakinan (<i>confidence</i>), nilai korelasi (<i>lift</i>), informasi ketersediaan stok, serta tombol interaktif untuk langsung menambahkan produk ke keranjang belanja nota berjalan tanpa mengubah harga atau isi keranjang secara otomatis.</p>
 
-  <h4>3.3.8. Antarmuka Aplikasi POS Velco Pro Shop</h4>
-  <p>Guna memberikan gambaran konkret mengenai lingkungan operasional tempat algoritma Apriori diintegrasikan, subbab ini menampilkan rancangan antarmuka pengguna (<i>user interface</i>) aplikasi <i>point of sale</i> (POS) berbasis web Toko Velco Pro Shop mulai dari halaman autentikasi, layar kasir, modul pengelolaan stok, laporan penjualan, hingga modul analitik pola pembelian berbasis algoritma Apriori.</p>
-
-  <div class="fig-block">
-    <img class="ui-shot" src="assets/ui_01_login.png" alt="Halaman Login POS Velco Pro Shop">
-    <div class="caption-g"><b>Gambar III.5</b>&nbsp;&nbsp;Antarmuka halaman <i>login</i> POS Velco Pro Shop.</div>
-  </div>
-  <p>Pada Gambar III.5 ditampilkan halaman autentikasi pengguna (<i>login</i>) aplikasi POS Velco Pro Shop. Setiap staf atau pemilik toko memilih profil akun yang terhubung langsung dengan data karyawan (seperti akun <i>Administrator</i> maupun staf kasir) lalu memasukkan <i>username</i> dan <i>password</i>. Mekanisme ini memastikan pencatatan identitas kasir pada setiap transaksi penjualan serta membatasi hak akses menuju menu analitik <i>back-office</i>.</p>
+  <h4>3.3.9. Perancangan Antarmuka Fitur Rekomendasi Produk</h4>
+  <p>Sesuai ruang lingkup penelitian yang berfokus pada penambahan fitur rekomendasi produk berbasis algoritma Apriori pada aplikasi POS yang sudah berjalan (sebagaimana antarmuka <i>existing</i> yang telah dipaparkan pada Gambar II.2 di Bab II), subbab ini menyajikan rancangan <i>wireframe</i> antarmuka halaman kasir setelah ditambahkan panel rekomendasi produk Apriori pada Gambar III.6.</p>
 
   <div class="fig-block">
-    <img class="ui-shot" src="assets/ui_02_kasir_pos.png" alt="Halaman Utama Kasir POS Velco Pro Shop">
-    <div class="caption-g"><b>Gambar III.6</b>&nbsp;&nbsp;Antarmuka halaman kasir POS Velco Pro Shop.</div>
+    <img class="ui-shot" src="assets/wireframe_kasir_rekomendasi.png" alt="Wireframe Rancangan Halaman Kasir POS setelah Ditambahkan Rekomendasi Produk">
+    <div class="caption-g"><b>Gambar III.6</b>&nbsp;&nbsp;<i>Wireframe</i> rancangan halaman kasir POS setelah ditambahkan rekomendasi produk.</div>
   </div>
-  <p>Pada Gambar III.6 ditunjukkan antarmuka utama kasir yang digunakan dalam pelayanan transaksi harian (<i>Reguler</i>, <i>Grosir/Partai</i>, maupun <i>Delivery</i>). Sisi kiri menampilkan katalog produk yang dikelompokkan ke dalam kategori <i>Meja Billiard</i>, <i>Stik Billiard</i>, <i>Bola &amp; Aksesoris</i>, dan <i>Case</i>, dilengkapi fitur pencarian cepat serta pemindaian <i>barcode</i>. Sisi kanan memuat panel keranjang pesanan berjalan (<i>Pesanan</i>) beserta tombol metode pembayaran (<i>Tunai, QRIS, Debit/EDC, Kupon,</i> dan <i>Tempo</i>). Pada panel keranjang belanja sisi kanan inilah kartu rekomendasi produk komplementer hasil algoritma Apriori ditampilkan secara interaktif saat kasir menambahkan barang.</p>
-
-  <div class="fig-block">
-    <img class="ui-shot" src="assets/ui_03_manajemen_stok.png" alt="Halaman Manajemen Stok dan Katalog">
-    <div class="caption-g"><b>Gambar III.7</b>&nbsp;&nbsp;Antarmuka manajemen stok dan katalog produk.</div>
-  </div>
-  <p>Pada Gambar III.7 diperlihatkan halaman Manajemen Stok &amp; Katalog pada modul <i>back-office</i>. Halaman ini mengelola seluruh master data produk (kode SKU, kategori, ketersediaan stok fisik, harga beli, harga ecer, harga grosir, margin keuntungan, serta indikator stok menipis atau habis). Daftar produk induk yang terstruktur pada modul ini berperan sebagai entitas referensi utama (himpunan produk <i>I</i>) dalam proses pengelompokan item pada tahap pra-pemrosesan data.</p>
-
-  <div class="fig-block">
-    <img class="ui-shot" src="assets/ui_04_mutasi_stok.png" alt="Halaman Mutasi Stok Real-Time">
-    <div class="caption-g"><b>Gambar III.8</b>&nbsp;&nbsp;Antarmuka halaman mutasi stok <i>real-time</i>.</div>
-  </div>
-  <p>Pada Gambar III.8 ditampilkan halaman Mutasi Stok yang mencatat seluruh riwayat pergerakan barang masuk (penerimaan barang/<i>Goods Receipt</i>), barang keluar dari transaksi penjualan kasir, serta penyesuaian stok secara <i>real-time</i> berbasis <i>Socket.IO</i>. Modul ini dilengkapi pencarian nomor dokumen, filter periode, dan fitur ekspor Excel guna menjamin akurasi ketersediaan stok produk yang direkomendasikan oleh sistem.</p>
-
-  <div class="fig-block">
-    <img class="ui-shot" src="assets/ui_05_laporan_penjualan.png" alt="Halaman Laporan Penjualan">
-    <div class="caption-g"><b>Gambar III.9</b>&nbsp;&nbsp;Antarmuka laporan penjualan POS Velco Pro Shop.</div>
-  </div>
-  <p>Pada Gambar III.9 disajikan tab Laporan Penjualan pada menu <i>Laporan &amp; Analitik</i>. Modul ini menampilkan ringkasan omzet, laba bersih, total nota transaksi, serta rincian daftar <i>invoice</i> lengkap dengan daftar item yang dibeli dalam satu struk, metode pembayaran, dan status transaksi (<i>Lunas</i> atau <i>Tempo</i>). Data transaksi yang terekam pada modul inilah yang ditarik langsung dari basis data PostgreSQL sebagai dataset mentah untuk proses penambangan aturan asosiasi.</p>
-
-  <div class="fig-block">
-    <img class="ui-shot" src="assets/ui_06_analitik_apriori.png" alt="Halaman Modul Analitik Pola Pembelian Apriori">
-    <div class="caption-g"><b>Gambar III.10</b>&nbsp;&nbsp;Antarmuka modul analitik Apriori POS web.</div>
-  </div>
-  <p>Pada Gambar III.10 ditampilkan tab <i>Pola Pembelian (AI) Apriori</i> yang menjadi inti antarmuka hasil integrasi algoritma pada sistem POS Velco Pro Shop. Bagian atas menampilkan kartu ringkasan meliputi jumlah transaksi valid yang dianalisis (189 nota), jumlah <i>frequent itemset</i> yang terbentuk (16 pola: <i>L</i><sub>1</sub> = 10 dan <i>L</i><sub>2</sub> = 6), jumlah aturan asosiasi lolos seleksi (3 aturan), serta nilai korelasi <i>lift ratio</i> tertinggi (3,03x). Pemilik toko dapat mengatur ambang batas <i>minimum support</i> dan <i>minimum confidence</i> secara dinamis melalui penggeser (<i>slider</i>), melihat tabel aturan asosiasi lengkap dengan strategi rekomendasi bisnis (<i>Paket Bundling Promo</i> untuk korelasi sangat kuat dan <i>Cross-Selling Kasir</i> untuk korelasi positif), memeriksa detail perhitungan rumus lewat tombol <i>Info</i>, mengekspor hasil ke Excel, serta membuka tab <i>Tahapan Algoritma Apriori</i> dan <i>Simulator Rekomendasi Kasir</i>.</p>
+  <p>Pada Gambar III.6 ditampilkan <i>wireframe</i> rancangan halaman kasir POS setelah ditambahkan fitur rekomendasi produk berbasis algoritma Apriori. Penambahan difokuskan secara spesifik pada panel sisi kanan tepat di bawah daftar item keranjang belanja, berupa blok <b>Rekomendasi Apriori (Top-<i>K</i>)</b> bergaris putus-putus. Ketika kasir menambahkan produk pemicu ke keranjang (misalnya <i>Cue Tip Nili Green</i> dan <i>Master Chalk Blue</i>), sistem secara otomatis mencocokkan isi keranjang dengan <i>antecedent</i> pada tabel <code>association_rules</code>, lalu menampilkan rekomendasi produk pelengkap yang stoknya tersedia (seperti <i>Lem Cue Tip Gel</i> dan <i>Sarung Tangan</i>) lengkap dengan nilai <i>confidence</i>, <i>lift</i>, sisa stok, dan tombol interaktif <i>+ Tambah</i>.</p>
 
   <h3>3.4. Jadwal Penelitian</h3>
-  <p>Penelitian Tugas Akhir ini direncanakan berlangsung selama enam bulan dengan tahapan pelaksanaan yang disajikan dalam bentuk Gantt Chart pada Tabel III.5.</p>
-  <div class="caption-t"><b>Tabel III.5</b>&nbsp;&nbsp;Jadwal pelaksanaan penelitian Tugas Akhir (6 bulan).</div>
+  <p>Penelitian Tugas Akhir ini direncanakan berlangsung selama enam bulan dengan tahapan pelaksanaan yang disajikan dalam bentuk <i>Gantt Chart</i> pada Tabel III.6.</p>
+  <div class="table-block">
+  <div class="caption-t"><b>Tabel III.6</b>&nbsp;&nbsp;Jadwal pelaksanaan penelitian Tugas Akhir (6 bulan).</div>
   <table class="gantt">
     <tr><th style="width:5%">No</th><th>Tahapan Pelaksanaan Penelitian</th><th style="width:9%">Bln 1</th><th style="width:9%">Bln 2</th><th style="width:9%">Bln 3</th><th style="width:9%">Bln 4</th><th style="width:9%">Bln 5</th><th style="width:9%">Bln 6</th></tr>
-    <tr><td class="c">1</td><td>Studi literatur dan observasi sistem POS Toko Velco Pro Shop</td><td class="on"></td><td class="on"></td><td></td><td></td><td></td><td></td></tr>
-    <tr><td class="c">2</td><td>Pengumpulan dan pra-pemrosesan data transaksi</td><td></td><td class="on"></td><td class="on"></td><td></td><td></td><td></td></tr>
-    <tr><td class="c">3</td><td>Implementasi modul algoritma Apriori pada server POS</td><td></td><td></td><td class="on"></td><td class="on"></td><td></td><td></td></tr>
-    <tr><td class="c">4</td><td>Integrasi antarmuka analisis back-office dan rekomendasi kasir</td><td></td><td></td><td></td><td class="on"></td><td class="on"></td><td></td></tr>
-    <tr><td class="c">5</td><td>Pengujian variasi parameter, waktu komputasi, dan perbandingan Apriori dengan FP-Growth</td><td></td><td></td><td></td><td></td><td class="on"></td><td class="on"></td></tr>
+    <tr><td class="c">1</td><td>Studi literatur, wawancara, dan observasi sistem POS Toko Velco Pro Shop</td><td class="on"></td><td class="on"></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td class="c">2</td><td>Pengumpulan (&gt; 100 nota <i>multi-item</i>) dan pra-pemrosesan <i>dataset</i> transaksi</td><td></td><td class="on"></td><td class="on"></td><td></td><td></td><td></td></tr>
+    <tr><td class="c">3</td><td>Perancangan basis data &amp; implementasi modul algoritma Apriori pada server POS</td><td></td><td></td><td class="on"></td><td class="on"></td><td></td><td></td></tr>
+    <tr><td class="c">4</td><td>Integrasi antarmuka analitik <i>back-office</i> dan panel rekomendasi kasir sesuai <i>wireframe</i></td><td></td><td></td><td></td><td class="on"></td><td class="on"></td><td></td></tr>
+    <tr><td class="c">5</td><td>Pengujian penentuan parameter dan evaluasi data uji 20% (<i>Hit Rate@K</i>, <i>Precision@K</i>, <i>Recall@K</i>, <i>F1-Score@K</i>)</td><td></td><td></td><td></td><td></td><td class="on"></td><td class="on"></td></tr>
     <tr><td class="c">6</td><td>Penyusunan laporan dan buku Tugas Akhir</td><td class="on"></td><td class="on"></td><td class="on"></td><td class="on"></td><td class="on"></td><td class="on"></td></tr>
   </table>
+  </div>
 </div>
 
 <!-- ================= DAFTAR PUSTAKA ================= -->
@@ -823,31 +712,19 @@
   <h2 class="front">DAFTAR PUSTAKA</h2>
   <p>Ashari, I. A., Wirasto, A., Triwibowo, D. N., &amp; Purwono, P. (2022). Implementasi market basket analysis dengan algoritma apriori untuk analisis pendapatan usaha retail. <i>MATRIK: Jurnal Manajemen, Teknik Informatika, dan Rekayasa Komputer</i>, <i>21</i>(3), 701–709. https://doi.org/10.30812/matrik.v21i3.1439</p>
   <p>Brighton, K., &amp; Hariyanto, S. (2024). Penerapan metode market basket analisis dengan algoritma apriori pada toko ritel elektronik. <i>bit-Tech: Jurnal Penelitian Komputer dan Informatika</i>, <i>7</i>(1), 37–46. https://doi.org/10.32877/bt.v7i1.1417</p>
+  <p>Cremonesi, P., Koren, Y., &amp; Turrin, R. (2010). Performance of recommender algorithms on top-n recommendation tasks. <i>Proceedings of the Fourth ACM Conference on Recommender Systems (RecSys '10)</i>, 39–46. https://doi.org/10.1145/1864708.1864721</p>
   <p>Fijriani, M., Hayati, U., Dwilestari, G., Rinaldi, A. R., &amp; Faturrohman, F. (2023). Implementasi market basket analysis pada toko retail menggunakan algoritma apriori. <i>Kopertip: Jurnal Ilmiah Manajemen Informatika dan Komputer</i>, <i>7</i>(1), 29–34. https://doi.org/10.32485/kopertip.v7i1.252</p>
   <p>Han, J., Pei, J., &amp; Tong, H. (2022). <i>Data mining: Concepts and techniques</i> (4th ed.). Morgan Kaufmann. https://doi.org/10.1016/C2013-0-18660-6</p>
+  <p>Herlocker, J. L., Konstan, J. A., Terveen, L. G., &amp; Riedl, J. T. (2004). Evaluating collaborative filtering recommender systems. <i>ACM Transactions on Information Systems (TOIS)</i>, <i>22</i>(1), 5–53. https://doi.org/10.1145/963770.963772</p>
   <p>Joseph, V. R. (2022). Optimal ratio for data splitting. <i>Statistical Analysis and Data Mining: The ASA Data Science Journal</i>, <i>15</i>(4), 531–538. https://doi.org/10.1002/sam.11583</p>
   <p>Noviana, R., Hermawan, A., &amp; Avianto, D. (2023). Market basket analysis menggunakan algoritma apriori dan FP growth untuk menentukan pola pembelian konsumen. <i>Jurnal Media Informatika Budidarma</i>, <i>7</i>(3), 1362–1371. https://doi.org/10.30865/mib.v7i3.6304</p>
   <p>Pinheiro, C., Guerreiro, S., &amp; Mamede, H. S. (2024). A survey on association rule mining for enterprise architecture model discovery. <i>Business &amp; Information Systems Engineering</i>, <i>66</i>(6), 777–798. https://doi.org/10.1007/s12599-023-00844-5</p>
+  <p>Ricci, F., Rokach, L., &amp; Shapira, B. (Eds.). (2022). <i>Recommender systems handbook</i> (3rd ed.). Springer. https://doi.org/10.1007/978-1-0716-2197-4</p>
   <p>Santoso, M. H. (2021). Application of association rule method using apriori algorithm to find sales patterns case study of Indomaret Tanjung Anom. <i>Brilliance: Research of Artificial Intelligence</i>, <i>1</i>(2), 54–66. https://doi.org/10.47709/brilliance.v1i2.1228</p>
   <p>Sivakumar, M., Parthasarathy, S., &amp; Padmapriya, T. (2024). Trade-off between training and testing ratio in machine learning for medical image processing. <i>PeerJ Computer Science</i>, <i>10</i>, e2245. https://doi.org/10.7717/peerj-cs.2245</p>
   <p>Susanto, J., &amp; Fenriana, I. (2024). Web-based POS with apriori market basket analysis. <i>bit-Tech: Jurnal Penelitian Komputer dan Informatika</i>, <i>6</i>(3), 271–280. https://doi.org/10.32877/bt.v6i3.926</p>
+  <p>Tamm, Y.-M., Damdinov, R., &amp; Vasilev, A. (2021). Quality metrics in recommender systems: Do we calculate metrics consistently? <i>Proceedings of the 15th ACM Conference on Recommender Systems (RecSys '21)</i>, 708–713. https://doi.org/10.1145/3460231.3478848</p>
   <p>Wahyudi, R. N., Herwindiati, D. E., &amp; Hendryli, J. (2023). Market basket analysis dengan perbandingan metode apriori dan FP-growth pada data transaksi XYZ. <i>Jurnal Ilmu Komputer dan Sistem Informasi</i>, <i>11</i>(1), 105–112. https://doi.org/10.24912/jiksi.v11i1.24077</p>
-</div>
-
-<!-- ================= LAMPIRAN ================= -->
-<div class="page">
-  <h2 class="front" style="margin-bottom:6pt;">LAMPIRAN</h2>
-  <p>Lampiran ini memuat bukti pelaksanaan bimbingan Proposal Tugas Akhir bersama Dosen Pembimbing I sebanyak enam kali pertemuan yang ditunjukkan pada Gambar IV.1 dan Gambar IV.2.</p>
-  <div class="fig-block" style="margin: 4pt 0 0;">
-    <img class="scan-page" src="assets/scan_lembar_bimbingan_1.jpg" alt="Lembar Bimbingan TA Halaman 1" style="width: 88%; max-height: 17.0cm; object-fit: contain; display: block; margin: 0 auto 4pt;">
-    <div class="caption-g" style="margin-bottom: 0;"><b>Gambar IV.1</b>&nbsp;&nbsp;Lembar bimbingan TA (halaman 1).</div>
-  </div>
-  <div class="page-break-scan" style="page-break-before: always; break-before: page; text-align: center;">
-    <div class="fig-block" style="margin: 0;">
-      <img class="scan-page" src="assets/scan_lembar_bimbingan_2_lampiran.jpg" alt="Lembar Bimbingan TA Halaman 2" style="width: 92%; height: auto; display: block; margin: 0 auto 4pt;">
-      <div class="caption-g"><b>Gambar IV.2</b>&nbsp;&nbsp;Lembar bimbingan TA (halaman 2).</div>
-    </div>
-  </div>
 </div>
 
 </body>
