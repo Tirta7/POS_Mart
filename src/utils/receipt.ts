@@ -132,6 +132,7 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
   const cleanNoteText = (sale.notes || '')
     .replace(/\[(?:DISCOUNT|DISKON):\d+\]/gi, '')
     .replace(/\[(?:SHIPPING|ONGKIR):\d+\]/gi, '')
+    .replace(/\[ACC:[^\]]+\]/gi, '')
     .split('|')
     .map(s => s.trim())
     .filter(Boolean)

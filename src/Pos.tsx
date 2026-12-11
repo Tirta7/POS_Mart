@@ -6,7 +6,7 @@ import {
   LayoutGrid, Plus, Minus, X, LogOut, Camera, ChevronUp, Settings2,
   Grid, List, Tag, Edit3, Check,
   AlertCircle, RefreshCw, ChevronDown, CheckCircle2, Layers,
-  Clock, Monitor, Sparkles
+  Clock, Monitor, Sparkles, Landmark, Wallet
 } from 'lucide-react';
 import './index.css';
 import { useNavigate, Link } from 'react-router-dom';
@@ -53,6 +53,16 @@ import {
   BUNDLES_UPDATED_EVENT,
   type ProductBundle,
 } from './utils/bundles';
+import {
+  fetchCashDataFromServer,
+  loadLocalCashData,
+  saveLocalCashData,
+  type CashAccount,
+} from './utils/cashAccounts';
+import {
+  EXPENSE_CATEGORIES,
+  createExpenseOnServer,
+} from './utils/expenses';
 
 /** Tanggal & jam real-time (mengikuti jam perangkat), diperbarui tiap detik. */
 function LiveClock() {
@@ -177,6 +187,87 @@ function App() {
   const { customers, addOrderToCustomer } = useCustomerStore();
   const { heldOrders, holdOrder, removeHeldOrder } = useHoldStore();
   const [paymentMethod, setPaymentMethod] = useState('TUNAI');
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
+  const [quickExpCategory, setQuickExpCategory] = useState<string>(EXPENSE_CATEGORIES[0].id);
+  const [quickExpTitle, setQuickExpTitle] = useState('');
+  const [quickExpAmount, setQuickExpAmount] = useState('');
+  const [quickExpAccountId, setQuickExpAccountId] = useState('');
+  const [quickExpSaving, setQuickExpSaving] = useState(false);
+
+  // Sinkronisasi daftar rekening kas & bank dari server (real-time via Socket.IO)
+  useEffect(() => {
+    let active = true;
+    fetchCashDataFromServer().then((data) => {
+      if (active && Array.isArray(data?.accounts)) {
+        setCashAccounts(data.accounts);
+      }
+    });
+    const socket = getSocket();
+    const onCashUpdated = (payload: any) => {
+      if (Array.isArray(payload?.accounts)) {
+        saveLocalCashData(payload.accounts);
+        setCashAccounts(payload.accounts);
+      }
+    };
+    socket.on('cash_accounts_updated', onCashUpdated);
+    return () => {
+      active = false;
+      socket.off('cash_accounts_updated', onCashUpdated);
+    };
+  }, []);
+
+  // Auto-pilih rekening tujuan sesuai metode pembayaran yang dipilih kasir
+  useEffect(() => {
+    if (cashAccounts.length === 0) {
+      setSelectedAccountId('');
+      return;
+    }
+    const methodKey = paymentMethod === 'EDC' ? 'DEBIT' : paymentMethod;
+    const matched = cashAccounts.find((a) => Array.isArray(a.autoMethods) && a.autoMethods.includes(methodKey));
+    if (matched) {
+      setSelectedAccountId(matched.id);
+    } else if (!selectedAccountId || !cashAccounts.some((a) => a.id === selectedAccountId)) {
+      setSelectedAccountId(cashAccounts[0].id);
+    }
+  }, [paymentMethod, cashAccounts]);
+
+  const handleSaveQuickExpense = async () => {
+    const num = Number(quickExpAmount.replace(/\D/g, ''));
+    if (!(num > 0)) {
+      sound.playScanError();
+      setToastNotice({ type: 'info', message: 'Masukkan nominal pengeluaran yang valid.' });
+      return;
+    }
+    const catMeta = EXPENSE_CATEGORIES.find((c) => c.id === quickExpCategory);
+    const finalTitle = quickExpTitle.trim() || (catMeta ? catMeta.label : 'Pengeluaran Kasir');
+    const now = new Date();
+    const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const chosenAccId = quickExpAccountId || cashAccounts[0]?.id || 'TUNAI';
+    setQuickExpSaving(true);
+    try {
+      await createExpenseOnServer({
+        date: todayYmd,
+        category: quickExpCategory,
+        title: finalTitle,
+        amount: num,
+        paymentMethod: chosenAccId,
+        note: 'Dicatat dari Kasir POS',
+        picName: currentUser?.name || 'Kasir',
+      });
+      setIsQuickExpenseOpen(false);
+      setQuickExpTitle('');
+      setQuickExpAmount('');
+      sound.playScanSuccess?.();
+      setToastNotice({ type: 'success', message: `Pengeluaran "${finalTitle}" (Rp ${num.toLocaleString('id-ID')}) tersimpan.` });
+    } catch {
+      sound.playScanError();
+      setToastNotice({ type: 'info', message: 'Gagal menyimpan pengeluaran. Coba lagi.' });
+    } finally {
+      setQuickExpSaving(false);
+    }
+  };
   const [tenderedStr, setTenderedStr] = useState('');
   const [shippingCostStr, setShippingCostStr] = useState('');
   const [overallDiscountStr, setOverallDiscountStr] = useState('');
@@ -1919,6 +2010,18 @@ function App() {
             )}
           </button>
           <button className="nav-btn hide-mobile">Shift &amp; Drawer</button>
+          <button
+            className="nav-btn"
+            onClick={() => {
+              setQuickExpAccountId(cashAccounts.find((a) => a.type === 'CASH' || a.autoMethods?.includes('TUNAI'))?.id || cashAccounts[0]?.id || 'TUNAI');
+              setIsQuickExpenseOpen(true);
+            }}
+            title="Catat Pengeluaran Operasional Cepat (Parkir, Listrik, Plastik, dll)"
+            style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+          >
+            <Wallet size={15} color="#dc2626" />
+            <span className="btn-label" style={{ color: '#dc2626', fontWeight: 700 }}>Keluar Kas</span>
+          </button>
           <button 
             className="nav-btn" 
             onClick={() => setCfdModalOpen(true)}
@@ -3162,7 +3265,7 @@ function App() {
               <span className="grand-total-value">{formatIDR(total)}</span>
             </div>
 
-            <div className="payment-methods" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
+            <div className="payment-methods" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
               <button 
                 className={`method-btn ${paymentMethod === 'TUNAI' ? 'active' : ''}`} 
                 disabled={cart.length === 0 || total <= 0}
@@ -3210,6 +3313,22 @@ function App() {
                 }}
               >
                 <CreditCard /> DEBIT/EDC
+              </button>
+              <button 
+                className={`method-btn ${paymentMethod === 'TRANSFER' ? 'active' : ''}`} 
+                disabled={cart.length === 0 || total <= 0}
+                style={{ opacity: (cart.length === 0 || total <= 0) ? 0.45 : 1, cursor: (cart.length === 0 || total <= 0) ? 'not-allowed' : 'pointer' }}
+                onClick={() => { 
+                  if (cart.length === 0 || total <= 0) {
+                    sound.playScanError();
+                    setToastNotice({ type: 'info', message: 'Keranjang belanja kosong! Silakan pilih/scan produk terlebih dahulu.' });
+                    return;
+                  }
+                  setPaymentMethod('TRANSFER'); 
+                  setPaymentPopupOpen(true); 
+                }}
+              >
+                <Landmark /> TRANSFER
               </button>
               <button 
                 className={`method-btn ${paymentMethod === 'KUPON' ? 'active' : ''}`} 
@@ -3330,6 +3449,125 @@ function App() {
                 </div>
               )}
             </div>
+
+            {/* PILIH REKENING TUJUAN MASUK (TERKONEKSI BUKU KAS & BANK) */}
+            {cashAccounts.length > 0 && paymentMethod !== 'KUPON' && (paymentMethod !== 'TEMPO' || tempoType === 'DP') && (
+              <div style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '12px',
+                padding: '10px 12px',
+                marginBottom: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 800, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                    <Landmark size={14} color="#2563eb" />
+                    <span>Masuk ke Rekening / Kas</span>
+                  </div>
+                  <span style={{ fontSize: '10px', fontWeight: 700, color: '#2563eb', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '2px 7px', borderRadius: '999px' }}>
+                    Auto-Sync Kas
+                  </span>
+                </div>
+
+                {cashAccounts.length <= 6 ? (
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: cashAccounts.length === 1 ? '1fr' : 'repeat(2, minmax(0, 1fr))',
+                    gap: '7px',
+                  }}>
+                    {cashAccounts.map((acc) => {
+                      const active = selectedAccountId === acc.id;
+                      const accent = acc.color || '#2563eb';
+                      const typeIcon = acc.type === 'CASH' ? '💵' : acc.type === 'EWALLET' ? '📱' : '🏦';
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => setSelectedAccountId(acc.id)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '8px 10px',
+                            borderRadius: '9px',
+                            border: active ? `1.5px solid ${accent}` : '1px solid #cbd5e1',
+                            background: active ? '#eff6ff' : '#ffffff',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            transition: 'all 0.12s ease',
+                            minWidth: 0,
+                          }}
+                        >
+                          <span style={{ fontSize: '15px', lineHeight: 1, flexShrink: 0 }}>{typeIcon}</span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{
+                              fontSize: '11.5px',
+                              fontWeight: 800,
+                              color: active ? '#1e3a8a' : '#0f172a',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}>
+                              {acc.name}
+                            </div>
+                            <div style={{
+                              fontSize: '10px',
+                              color: '#64748b',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}>
+                              {acc.type === 'CASH' ? 'Kas Laci Tunai' : (acc.bankName || acc.type)}{acc.accountNumber ? ` • ${acc.accountNumber}` : ''}
+                            </div>
+                          </div>
+                          {active && (
+                            <span style={{
+                              width: '18px',
+                              height: '18px',
+                              borderRadius: '50%',
+                              background: accent,
+                              color: '#ffffff',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}>
+                              <Check size={11} strokeWidth={3} />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <select
+                    value={selectedAccountId}
+                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #93c5fd',
+                      background: '#ffffff',
+                      color: '#0f172a',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      outline: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cashAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}{acc.bankName ? ` (${acc.bankName})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
 
             {/* BIAYA TAMBAHAN ONGKIR, DISKON TRANSAKSI & CATATAN INVOICE (OPSIONAL) */}
             <div style={{
@@ -3689,6 +3927,9 @@ function App() {
                     if (orderNote.trim()) parts.push(orderNote.trim());
                     if (overallDiscount > 0) parts.push(`[DISCOUNT:${overallDiscount}]`);
                     if (shippingCost > 0) parts.push(`[SHIPPING:${shippingCost}]`);
+                    if (selectedAccountId && effPaidAmount > 0 && paymentMethod !== 'KUPON') {
+                      parts.push(`[ACC:${selectedAccountId}]`);
+                    }
                     if (orderType === 'DRIVETHRU') {
                       if (selectedCustomer?.address) parts.push(`Alamat: ${selectedCustomer.address}`);
                       if (deliveryAddressDetail.trim()) parts.push(`Detail: ${deliveryAddressDetail.trim()}`);
@@ -5420,6 +5661,137 @@ function App() {
           );
         })(),
         document.body
+      )}
+
+      {/* MODAL CATAT PENGELUARAN KASIR CEPAT */}
+      {isQuickExpenseOpen && (
+        <div
+          className="modal-overlay"
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10050, padding: '16px' }}
+          onClick={() => !quickExpSaving && setIsQuickExpenseOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ backgroundColor: '#ffffff', borderRadius: '16px', padding: '22px', width: '430px', maxWidth: '95vw', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.28)' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ width: '34px', height: '34px', borderRadius: '10px', background: '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Wallet size={18} color="#dc2626" />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>Catat Pengeluaran Kasir</h3>
+                  <div style={{ fontSize: '11.5px', color: '#64748b' }}>Otomatis memotong saldo rekening &amp; laba bersih</div>
+                </div>
+              </div>
+              <button onClick={() => setIsQuickExpenseOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Kategori Pengeluaran</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                  {EXPENSE_CATEGORIES.slice(0, 9).map((cat) => {
+                    const active = quickExpCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setQuickExpCategory(cat.id)}
+                        style={{
+                          padding: '7px 6px',
+                          borderRadius: '8px',
+                          border: active ? `1.5px solid ${cat.color}` : '1px solid #e2e8f0',
+                          background: active ? `${cat.color}14` : '#f8fafc',
+                          color: active ? cat.color : '#334155',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          textAlign: 'center',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {cat.emoji} {cat.label.split(' ')[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Keterangan Singkat</label>
+                <input
+                  type="text"
+                  value={quickExpTitle}
+                  onChange={(e) => setQuickExpTitle(e.target.value)}
+                  placeholder="Contoh: Parkir supplier, beli plastik, token listrik..."
+                  style={{ width: '100%', padding: '9px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', outline: 'none' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Nominal (Rp)</label>
+                <div style={{ position: 'relative' }}>
+                  <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', fontSize: '13px', fontWeight: 800, color: '#64748b' }}>Rp</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={quickExpAmount ? Number(quickExpAmount.replace(/\D/g, '')).toLocaleString('id-ID') : ''}
+                    onChange={(e) => setQuickExpAmount(e.target.value.replace(/\D/g, ''))}
+                    placeholder="0"
+                    style={{ width: '100%', padding: '9px 12px 9px 36px', borderRadius: '9px', border: '1.5px solid #fca5a5', fontSize: '16px', fontWeight: 800, color: '#dc2626', outline: 'none' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Sumber Dana / Rekening</label>
+                <select
+                  value={quickExpAccountId}
+                  onChange={(e) => setQuickExpAccountId(e.target.value)}
+                  style={{ width: '100%', padding: '9px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 600, background: '#fff', outline: 'none' }}
+                >
+                  {cashAccounts.length > 0 ? (
+                    cashAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}{acc.bankName ? ` (${acc.bankName})` : ''}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="TUNAI">Kas Laci (Tunai)</option>
+                      <option value="TRANSFER">Transfer Bank</option>
+                      <option value="QRIS">QRIS / Dompet Digital</option>
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsQuickExpenseOpen(false)}
+                  disabled={quickExpSaving}
+                  style={{ flex: 1, padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#475569', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveQuickExpense}
+                  disabled={quickExpSaving}
+                  style={{ flex: 2, padding: '10px', borderRadius: '10px', border: 'none', background: '#dc2626', color: '#ffffff', fontWeight: 800, fontSize: '13px', cursor: quickExpSaving ? 'wait' : 'pointer', opacity: quickExpSaving ? 0.7 : 1 }}
+                >
+                  {quickExpSaving ? 'Menyimpan...' : 'Simpan Pengeluaran'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

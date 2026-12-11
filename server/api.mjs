@@ -2626,6 +2626,322 @@ app.post('/api/saas/supplier-payments', async (req, res) => {
 });
 
 // ==========================================
+// ENDPOINTS MULTI-REKENING / BUKU KAS & BANK (SALDO AWAL, TRANSFER, PRIVE, REKONSILIASI)
+// ==========================================
+async function loadTenantDraftArray(tenantId, key) {
+  const draft = await prisma.draft.findUnique({
+    where: { tenant_id_key: { tenant_id: tenantId, key } }
+  });
+  if (!draft?.value) return [];
+  try {
+    const parsed = JSON.parse(draft.value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveTenantDraftArray(tenantId, key, list) {
+  await prisma.draft.upsert({
+    where: { tenant_id_key: { tenant_id: tenantId, key } },
+    update: { value: JSON.stringify(list) },
+    create: { tenant_id: tenantId, key, value: JSON.stringify(list) }
+  });
+}
+
+app.get('/api/saas/cash-accounts', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const [accounts, entries] = await Promise.all([
+      loadTenantDraftArray(tenantId, 'cash_accounts'),
+      loadTenantDraftArray(tenantId, 'cash_entries'),
+    ]);
+    res.json({ accounts, entries });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/cash-accounts', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const b = req.body || {};
+    const name = String(b.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Nama rekening wajib diisi.' });
+
+    const accounts = await loadTenantDraftArray(tenantId, 'cash_accounts');
+    const newAcc = {
+      id: b.id || `ACC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      name,
+      type: ['CASH', 'BANK', 'EWALLET'].includes(b.type) ? b.type : 'BANK',
+      bankName: String(b.bankName || '').trim(),
+      accountNumber: String(b.accountNumber || '').trim(),
+      initialBalance: Number(b.initialBalance || 0) || 0,
+      startDate: b.startDate || new Date().toISOString().split('T')[0],
+      autoMethods: Array.isArray(b.autoMethods) ? b.autoMethods : [],
+      color: String(b.color || '#2563eb'),
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...accounts, newAcc];
+    await saveTenantDraftArray(tenantId, 'cash_accounts', next);
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('cash_accounts_updated', { accounts: next });
+    res.json({ success: true, account: newAcc, accounts: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/saas/cash-accounts/:id', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const b = req.body || {};
+    const accounts = await loadTenantDraftArray(tenantId, 'cash_accounts');
+    const idx = accounts.findIndex(a => a.id === id);
+    if (idx === -1) return res.status(404).json({ error: 'Rekening tidak ditemukan.' });
+
+    accounts[idx] = {
+      ...accounts[idx],
+      name: String(b.name || accounts[idx].name).trim(),
+      type: ['CASH', 'BANK', 'EWALLET'].includes(b.type) ? b.type : accounts[idx].type,
+      bankName: String(b.bankName ?? accounts[idx].bankName ?? '').trim(),
+      accountNumber: String(b.accountNumber ?? accounts[idx].accountNumber ?? '').trim(),
+      initialBalance: b.initialBalance !== undefined ? (Number(b.initialBalance) || 0) : accounts[idx].initialBalance,
+      startDate: b.startDate || accounts[idx].startDate,
+      autoMethods: Array.isArray(b.autoMethods) ? b.autoMethods : accounts[idx].autoMethods,
+      color: String(b.color || accounts[idx].color || '#2563eb'),
+      updatedAt: new Date().toISOString(),
+    };
+    await saveTenantDraftArray(tenantId, 'cash_accounts', accounts);
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('cash_accounts_updated', { accounts });
+    res.json({ success: true, account: accounts[idx], accounts });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/saas/cash-accounts/:id', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const accounts = await loadTenantDraftArray(tenantId, 'cash_accounts');
+    const next = accounts.filter(a => a.id !== id);
+    await saveTenantDraftArray(tenantId, 'cash_accounts', next);
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('cash_accounts_updated', { accounts: next });
+    res.json({ success: true, accounts: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/cash-entries', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const b = req.body || {};
+    const type = ['TRANSFER', 'DEPOSIT', 'WITHDRAW'].includes(b.type) ? b.type : 'DEPOSIT';
+    const amount = Number(b.amount || 0);
+    if (!(amount > 0)) return res.status(400).json({ error: 'Nominal mutasi harus lebih dari 0.' });
+    if (type === 'TRANSFER' && (!b.fromAccountId || !b.toAccountId || b.fromAccountId === b.toAccountId)) {
+      return res.status(400).json({ error: 'Pilih rekening asal dan tujuan yang berbeda untuk transfer.' });
+    }
+
+    const entries = await loadTenantDraftArray(tenantId, 'cash_entries');
+    const newEntry = {
+      id: b.id || `CSH-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      date: b.date || new Date().toISOString().split('T')[0],
+      type,
+      fromAccountId: b.fromAccountId || null,
+      toAccountId: b.toAccountId || null,
+      amount,
+      title: String(b.title || (type === 'TRANSFER' ? 'Pindah Buku / Setor Tunai' : type === 'DEPOSIT' ? 'Setor Modal' : 'Tarik Pribadi (Prive)')).trim(),
+      note: String(b.note || '').trim(),
+      createdAt: new Date().toISOString(),
+    };
+    const next = [newEntry, ...entries];
+    await saveTenantDraftArray(tenantId, 'cash_entries', next);
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('cash_accounts_updated', { entries: next });
+    res.json({ success: true, entry: newEntry, entries: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/saas/cash-entries/:id', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const entries = await loadTenantDraftArray(tenantId, 'cash_entries');
+    const next = entries.filter(e => e.id !== id);
+    await saveTenantDraftArray(tenantId, 'cash_entries', next);
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('cash_accounts_updated', { entries: next });
+    res.json({ success: true, entries: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// ENDPOINTS PENGELUARAN OPERASIONAL (PARKIR, LISTRIK, AIR, KEBERSIHAN, DLL)
+// ==========================================
+app.get('/api/saas/expenses', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } }
+    });
+    let list = [];
+    if (draft?.value) {
+      try {
+        const parsed = JSON.parse(draft.value);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {}
+    }
+    list.sort((a, b) => new Date(b.date || b.createdAt || 0).getTime() - new Date(a.date || a.createdAt || 0).getTime());
+    res.json({ expenses: list });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/expenses', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const body = req.body || {};
+    const title = String(body.title || '').trim();
+    const amount = Number(body.amount || 0);
+    if (!title) return res.status(400).json({ error: 'Keterangan pengeluaran wajib diisi.' });
+    if (!(amount > 0)) return res.status(400).json({ error: 'Nominal pengeluaran harus lebih dari 0.' });
+
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } }
+    });
+    let list = [];
+    if (draft?.value) {
+      try {
+        const parsed = JSON.parse(draft.value);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {}
+    }
+
+    const newExpense = {
+      id: body.id || `EXP-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      date: body.date || new Date().toISOString().split('T')[0],
+      category: String(body.category || 'Lainnya').trim(),
+      title,
+      amount,
+      paymentMethod: String(body.paymentMethod || 'TUNAI').trim(),
+      picName: String(body.picName || 'Admin').trim(),
+      note: String(body.note || '').trim(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextList = [newExpense, ...list];
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } },
+      update: { value: JSON.stringify(nextList) },
+      create: { tenant_id: tenantId, key: 'operational_expenses', value: JSON.stringify(nextList) }
+    });
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('expenses_updated', nextList);
+    res.json({ success: true, expense: newExpense, expenses: nextList });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/saas/expenses/:id', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const body = req.body || {};
+    const title = String(body.title || '').trim();
+    const amount = Number(body.amount || 0);
+    if (!title) return res.status(400).json({ error: 'Keterangan pengeluaran wajib diisi.' });
+    if (!(amount > 0)) return res.status(400).json({ error: 'Nominal pengeluaran harus lebih dari 0.' });
+
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } }
+    });
+    let list = [];
+    if (draft?.value) {
+      try {
+        const parsed = JSON.parse(draft.value);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {}
+    }
+
+    const idx = list.findIndex(e => e.id === id);
+    if (idx === -1) return res.status(404).json({ error: 'Data pengeluaran tidak ditemukan.' });
+
+    const updated = {
+      ...list[idx],
+      date: body.date || list[idx].date,
+      category: String(body.category || list[idx].category || 'Lainnya').trim(),
+      title,
+      amount,
+      paymentMethod: String(body.paymentMethod || list[idx].paymentMethod || 'TUNAI').trim(),
+      picName: String(body.picName || list[idx].picName || 'Admin').trim(),
+      note: String(body.note ?? list[idx].note ?? '').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    list[idx] = updated;
+
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } },
+      update: { value: JSON.stringify(list) },
+      create: { tenant_id: tenantId, key: 'operational_expenses', value: JSON.stringify(list) }
+    });
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('expenses_updated', list);
+    res.json({ success: true, expense: updated, expenses: list });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/saas/expenses/:id', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const draft = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } }
+    });
+    let list = [];
+    if (draft?.value) {
+      try {
+        const parsed = JSON.parse(draft.value);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {}
+    }
+
+    const nextList = list.filter(e => e.id !== id);
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'operational_expenses' } },
+      update: { value: JSON.stringify(nextList) },
+      create: { tenant_id: tenantId, key: 'operational_expenses', value: JSON.stringify(nextList) }
+    });
+
+    const io = getIo();
+    if (io) io.to(tenantId).emit('expenses_updated', nextList);
+    res.json({ success: true, expenses: nextList });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
 // ENDPOINTS FULL BACKUP & RESTORE (+ GAMBAR PRODUK, VARIAN, VISUAL AI, BUNDLE)
 // ==========================================
 app.get('/api/saas/backup/full', async (req, res) => {

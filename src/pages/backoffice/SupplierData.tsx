@@ -105,7 +105,7 @@ const SupplierData: React.FC = () => {
                   <td style={{ fontWeight: '500', color: 'var(--text-muted)' }}>{sup.phone}</td>
                   <td style={{ textAlign: 'center' }}>
                     <span className="bo-badge bo-badge-gray">
-                      {sup.paymentTermDays} Hari
+                      {Number(sup.paymentTermDays || 0) > 0 ? `${sup.paymentTermDays} Hari` : 'Tunai (0 Hari)'}
                     </span>
                   </td>
                   <td style={{ textAlign: 'center' }}>

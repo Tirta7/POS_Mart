@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useSupplierStore } from '../../store/useSupplierStore';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -13,6 +14,12 @@ import VariantEditor, { makeVariantId, sumVariantQty } from '../../components/Va
 import { generateInternalBarcode } from '../../utils/barcode';
 import { printPurchaseInvoiceA4 } from '../../utils/distributorInvoice';
 import { getProductImage } from '../../utils/defaultProductImage';
+import {
+  fetchCashDataFromServer,
+  loadLocalCashData,
+  createCashEntryOnServer,
+  type CashAccount,
+} from '../../utils/cashAccounts';
 
 const BarcodeScannerCamera = lazy(() => import('../../components/BarcodeScannerCamera'));
 
@@ -44,6 +51,8 @@ const DRAFT_HEADERS = { 'Content-Type': 'application/json', 'x-tenant-id': 'TID-
 type PurchaseTab = 'FORM' | 'HISTORY' | 'DEBT';
 
 const Purchases: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { 
     products, addTransaction, addProduct, categories, 
     transactions, fetchTransactions, fetchProducts 
@@ -68,6 +77,8 @@ const Purchases: React.FC = () => {
   const [documentNo, setDocumentNo] = useState(() => `PO-${Date.now()}`);
   const [orderDate, setOrderDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [paymentTerm, setPaymentTerm] = useState<string>('Tempo 14 Hari (Hutang)');
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
+  const [selectedCashAccountId, setSelectedCashAccountId] = useState<string>('');
   const [orderNotes, setOrderNotes] = useState<string>('');
   const [items, setItems] = useState<CartItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -134,26 +145,100 @@ const Purchases: React.FC = () => {
     fetchProducts();
     fetchTransactions();
     fetchSuppliers();
+    fetchCashDataFromServer().then((res) => {
+      if (Array.isArray(res?.accounts)) setCashAccounts(res.accounts);
+    }).catch(() => {});
   }, [fetchProducts, fetchTransactions, fetchSuppliers]);
 
-  // Muat draf PO yang tersimpan di server (jika ada)
+  // Auto-pilih rekening sumber dana sesuai metode pembayaran PO lunas
+  useEffect(() => {
+    if (cashAccounts.length === 0) {
+      setSelectedCashAccountId('');
+      return;
+    }
+    const lower = paymentTerm.toLowerCase();
+    const targetMethod = lower.includes('tunai') || lower.includes('cash')
+      ? 'TUNAI'
+      : lower.includes('qris')
+        ? 'QRIS'
+        : lower.includes('transfer')
+          ? 'TRANSFER'
+          : '';
+    if (!targetMethod) return;
+    const matched = cashAccounts.find(a => a.autoMethods?.includes(targetMethod))
+      || (targetMethod === 'TUNAI' ? cashAccounts.find(a => a.type === 'CASH') : cashAccounts.find(a => a.type === 'BANK'))
+      || cashAccounts[0];
+    if (matched) setSelectedCashAccountId(matched.id);
+  }, [paymentTerm, cashAccounts]);
+
+  // Muat draf PO yang tersimpan di server (jika ada) + gabungkan item dari Peringatan Stok jika dikirim via route state
   useEffect(() => {
     let cancelled = false;
+    const navState = (location.state || null) as { restockItems?: any[]; source?: string } | null;
+    const incomingRestock = Array.isArray(navState?.restockItems) ? navState!.restockItems : [];
+
     (async () => {
+      let baseItems: CartItem[] = [];
+      let loadedDraft = false;
       try {
         const res = await fetch(PO_DRAFT_URL, { headers: DRAFT_HEADERS });
-        if (!res.ok) return;
-        const draft = await res.json();
-        if (cancelled || !draft || !Array.isArray(draft.items) || draft.items.length === 0) return;
-        setItems(draft.items);
-        if (draft.selectedSupplier) setSelectedSupplier(draft.selectedSupplier);
-        if (draft.documentNo) setDocumentNo(draft.documentNo);
-        if (draft.orderDate) setOrderDate(draft.orderDate);
-        if (draft.paymentTerm) setPaymentTerm(draft.paymentTerm);
-        if (draft.orderNotes) setOrderNotes(draft.orderNotes);
-        setPoNotice('Draf PO sebelumnya dimuat. Periksa kembali sebelum diterbitkan.');
+        if (res.ok) {
+          const draft = await res.json();
+          if (!cancelled && draft && Array.isArray(draft.items) && draft.items.length > 0) {
+            baseItems = draft.items;
+            loadedDraft = true;
+            if (draft.selectedSupplier) setSelectedSupplier(draft.selectedSupplier);
+            if (draft.documentNo) setDocumentNo(draft.documentNo);
+            if (draft.orderDate) setOrderDate(draft.orderDate);
+            if (draft.paymentTerm) setPaymentTerm(draft.paymentTerm);
+            if (draft.orderNotes) setOrderNotes(draft.orderNotes);
+          }
+        }
       } catch (err) {
         console.error('Gagal memuat draf PO:', err);
+      }
+
+      if (cancelled) return;
+
+      if (incomingRestock.length > 0) {
+        const merged = [...baseItems];
+        let addedCount = 0;
+        for (const r of incomingRestock) {
+          const key = makeKey(r.productId, r.variantId);
+          if (merged.some((it) => it.key === key)) continue;
+          const qty = Math.max(1, Number(r.qty || 1));
+          const pPrice = Number(r.purchasePrice || 0);
+          merged.push({
+            key,
+            productId: r.productId,
+            name: r.name,
+            variantId: r.variantId,
+            variantName: r.variantName,
+            currentStock: Number(r.currentStock || 0),
+            qty,
+            batchNo: '',
+            expiryDate: '',
+            purchasePrice: pPrice,
+            originalPrice: pPrice,
+            sellingPrice: Number(r.sellingPrice || 0),
+            unit: r.unit || 'Pcs',
+            subtotal: qty * pPrice,
+          });
+          addedCount++;
+        }
+        setItems(merged);
+        setActiveTab('FORM');
+        setOrderNotes((prev) => prev || 'Restock otomatis dari Peringatan Stok Minimum');
+        setPoNotice(
+          addedCount > 0
+            ? `${addedCount} produk dari Peringatan Stok otomatis dimasukkan ke Form PO Restock (jumlah disarankan 2× min. stok). Silakan pilih Supplier & sesuaikan qty sebelum terbitkan PO.`
+            : 'Produk tersebut sudah ada di dalam draf Form PO Restock Anda.'
+        );
+        // Bersihkan state navigasi agar refresh tidak menggandakan
+        navigate(location.pathname, { replace: true, state: null });
+      } else if (loadedDraft) {
+        setItems(baseItems);
+        setPoNotice('Draf PO sebelumnya dimuat. Periksa kembali sebelum diterbitkan.');
       }
     })();
     return () => { cancelled = true; };
@@ -556,7 +641,10 @@ const Purchases: React.FC = () => {
     setPoErrors([]);
 
     const supp = suppliers.find(s => s.id === selectedSupplier);
-    const onCredit = !paymentTerm.toLowerCase().startsWith('tunai');
+    const termLower = paymentTerm.toLowerCase();
+    const isLunas = termLower.includes('lunas') || termLower.startsWith('tunai') || termLower.startsWith('transfer') || termLower.startsWith('qris');
+    const onCredit = !isLunas;
+    const chosenAcc = isLunas ? cashAccounts.find(a => a.id === selectedCashAccountId) : undefined;
     const newVariantCount = items.filter(i => i.isNewVariant).length;
 
     const summary = [
@@ -565,7 +653,7 @@ const Purchases: React.FC = () => {
       `Supplier : ${supp?.name || '-'}`,
       `Barang   : ${items.length} baris (${totalQty} unit)`,
       `Total    : ${formatIDR(totalValue)}`,
-      `Pembayaran: ${paymentTerm}${onCredit ? ' → menambah hutang supplier' : ' → tidak menambah hutang'}`,
+      `Pembayaran: ${paymentTerm}${onCredit ? ' → menambah hutang supplier' : (chosenAcc ? ` → potong saldo ${chosenAcc.name}` : ' → tidak menambah hutang')}`,
       newVariantCount > 0 ? `Varian baru: ${newVariantCount} varian akan didaftarkan otomatis` : '',
       warnings.length > 0 ? `\nPerhatian:\n- ${warnings.join('\n- ')}` : '',
       '',
@@ -575,6 +663,7 @@ const Purchases: React.FC = () => {
 
     setIsSubmitting(true);
     try {
+      const accTag = chosenAcc ? ` [ACC:${chosenAcc.id}]` : '';
       const transaction: StockTransaction = {
         id: `TXN-${Date.now()}`,
         type: 'IN',
@@ -596,15 +685,31 @@ const Purchases: React.FC = () => {
           subtotal: Math.round(Number(it.qty) * Number(it.purchasePrice))
         })),
         totalValue,
-        note: orderNotes ? `${orderNotes} (${paymentTerm})` : `PO dari ${supp?.name || 'Supplier'} (${paymentTerm})`,
+        note: `${orderNotes ? `${orderNotes} (${paymentTerm})` : `PO dari ${supp?.name || 'Supplier'} (${paymentTerm})`}${accTag}`,
         onCredit
       };
 
       // Server menambah stok (+varian baru), menghitung HPP rata-rata, dan menambah hutang dalam SATU transaksi database.
       await addTransaction(transaction);
 
-      // Hapus draf yang tersimpan (jika ada)
-      fetch(PO_DRAFT_URL, { method: 'POST', headers: DRAFT_HEADERS, body: JSON.stringify(null) }).catch(() => {});
+      // Jika pembayaran PO LUNAS & ada rekening terpilih, otomatis catat mutasi keluar di Buku Kas & Rekening
+      if (isLunas && chosenAcc && totalValue > 0) {
+        try {
+          await createCashEntryOnServer({
+            date: orderDate,
+            type: 'WITHDRAW',
+            fromAccountId: chosenAcc.id,
+            amount: totalValue,
+            title: `Pembelian Stok ${transaction.documentNo} (${supp?.name || 'Supplier'})`,
+            note: `${paymentTerm}${orderNotes ? ' • ' + orderNotes : ''}`,
+          });
+        } catch (cashErr) {
+          console.warn('Gagal mencatat mutasi keluar rekening PO:', cashErr);
+        }
+      }
+
+      // Hapus draf yang tersimpan (jika ada) — kirim objek JSON valid { items: [] } agar tidak ditolak body-parser
+      fetch(PO_DRAFT_URL, { method: 'POST', headers: DRAFT_HEADERS, body: JSON.stringify({ items: [] }) }).catch(() => {});
 
       setItems([]);
       setDocumentNo(`PO-${Date.now()}`);
@@ -942,13 +1047,32 @@ const Purchases: React.FC = () => {
               <div>
                 <label style={lbl}>Pembayaran</label>
                 <select className="bo-input" value={paymentTerm} onChange={e => setPaymentTerm(e.target.value)} style={ctl}>
-                  <option value="Tempo 14 Hari (Hutang)">Tempo 14 Hari</option>
-                  <option value="Tempo 7 Hari (Hutang)">Tempo 7 Hari</option>
-                  <option value="Tempo 30 Hari (Hutang)">Tempo 30 Hari</option>
                   <option value="Tunai / Cash (Lunas)">Tunai / Cash (Lunas)</option>
+                  <option value="Transfer Bank (Lunas)">Transfer Bank (Lunas)</option>
+                  <option value="QRIS (Lunas)">QRIS (Lunas)</option>
+                  <option value="Tempo 7 Hari (Hutang)">Tempo 7 Hari (Hutang)</option>
+                  <option value="Tempo 14 Hari (Hutang)">Tempo 14 Hari (Hutang)</option>
+                  <option value="Tempo 30 Hari (Hutang)">Tempo 30 Hari (Hutang)</option>
                   <option value="Konsinyasi">Konsinyasi (Bagi Hasil)</option>
                 </select>
               </div>
+              {cashAccounts.length > 0 && (paymentTerm.toLowerCase().includes('lunas') || paymentTerm.toLowerCase().startsWith('tunai') || paymentTerm.toLowerCase().startsWith('transfer') || paymentTerm.toLowerCase().startsWith('qris')) && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={lbl}>Sumber Dana / Rekening Pembayaran (Buku Kas &amp; Bank)</label>
+                  <select
+                    className="bo-input"
+                    value={selectedCashAccountId}
+                    onChange={e => setSelectedCashAccountId(e.target.value)}
+                    style={{ ...ctl, borderColor: '#93c5fd', background: '#eff6ff', fontWeight: 700, color: '#1e3a8a' }}
+                  >
+                    {cashAccounts.map(acc => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}{acc.bankName ? ` (${acc.bankName}${acc.accountNumber ? ' • ' + acc.accountNumber : ''})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div style={{ gridColumn: '1 / -1' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <label style={lbl}>Supplier / Vendor</label>
@@ -2239,12 +2363,14 @@ const Purchases: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const sName = suppliers.find(s => s.id === selectedHistoryTx.supplierId)?.name || 'Supplier Rekanan';
+                  const suppObj = suppliers.find(s => s.id === selectedHistoryTx.supplierId);
                   printPurchaseInvoiceA4({
                     id: selectedHistoryTx.id,
                     documentNo: selectedHistoryTx.documentNo,
                     date: selectedHistoryTx.date,
-                    supplierName: sName,
+                    supplierName: suppObj?.name || 'Supplier Rekanan',
+                    supplierPhone: suppObj?.phone || '-',
+                    note: selectedHistoryTx.note,
                     totalValue: selectedHistoryTx.totalValue,
                     items: selectedHistoryTx.items || []
                   });

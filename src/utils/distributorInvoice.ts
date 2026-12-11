@@ -2,6 +2,7 @@ import JsBarcode from 'jsbarcode';
 import type { SalesTransaction } from '../types';
 import { useInventoryStore } from '../store/useInventoryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { loadLocalCashData } from './cashAccounts';
 
 export interface DistributorInvoiceOptions {
   storeName: string;
@@ -110,9 +111,26 @@ export const buildDistributorInvoiceHtml = (sale: SalesTransaction, opts: Distri
   const companyEmail = opts.companyEmail || st.companyEmail || localStorage.getItem('pos_dist_comp_email') || 'info@posmart.id';
   const companyNpwp = opts.companyNpwp || st.companyNpwp || localStorage.getItem('pos_dist_comp_npwp') || '-';
 
-  const bankName = opts.bankName || st.bankName || localStorage.getItem('pos_dist_bank_name') || 'BCA (Bank Central Asia)';
-  const bankAccount = opts.bankAccount || st.bankAccount || localStorage.getItem('pos_dist_bank_acc') || '8830-192-888';
-  const bankHolder = opts.bankHolder || st.bankHolder || localStorage.getItem('pos_dist_bank_holder') || companyName;
+  // Sinkronisasi informasi rekening: prioritaskan opts -> Buku Kas & Rekening aktif -> Pengaturan Invoice & Rekening
+  const savedAccounts = loadLocalCashData().accounts;
+  const primaryBankAcc = savedAccounts.find(a => a.type === 'BANK' || a.autoMethods?.includes('TRANSFER')) || savedAccounts[0];
+  const rawSettingsBankAcc = st.bankAccount || localStorage.getItem('pos_dist_bank_acc') || '';
+  const isDummyDefaultAcc = rawSettingsBankAcc === '8830-192-888';
+
+  const bankName = opts.bankName
+    || (!isDummyDefaultAcc && (st.bankName || localStorage.getItem('pos_dist_bank_name')))
+    || primaryBankAcc?.bankName
+    || primaryBankAcc?.name
+    || st.bankName
+    || 'Belum diatur';
+  const bankAccount = opts.bankAccount
+    || (!isDummyDefaultAcc && rawSettingsBankAcc)
+    || primaryBankAcc?.accountNumber
+    || primaryBankAcc?.name
+    || 'Belum diatur';
+  const bankHolder = opts.bankHolder
+    || (!isDummyDefaultAcc && (st.bankHolder || localStorage.getItem('pos_dist_bank_holder')))
+    || companyName;
 
   const notes = opts.notes || st.distributorTerms || localStorage.getItem('pos_dist_terms') || '1. Barang yang sudah diterima dalam kondisi baik tidak dapat dikembalikan tanpa persetujuan tertulis.\n2. Pembayaran bilyet giro/transfer dianggap sah setelah dana efektif masuk ke rekening.\n3. Komplain maksimal 2x24 jam sejak barang diterima bersama faktur asli.';
 
@@ -623,16 +641,47 @@ export const buildDistributorInvoiceHtml = (sale: SalesTransaction, opts: Distri
             <div class="terbilang-text">"${esc(terbilang(sale.total))}"</div>
           </div>
 
+          ${(() => {
+            const pmUpper = String(sale.paymentMethod || '').toUpperCase();
+            const isCash = pmUpper.includes('TUNAI') || pmUpper.includes('CASH');
+            const isQris = pmUpper.includes('QRIS');
+            const isLunas = pmUpper.includes('LUNAS') || sale.paymentStatus === 'PAID';
+            const boxTitle = isCash
+              ? 'Informasi Pembayaran Tunai:'
+              : isQris
+                ? 'Informasi Pembayaran QRIS:'
+                : 'Pembayaran Transfer Bank:';
+            if (isCash) {
+              return `
+          <div class="bank-box" style="background: #f0fdf4; border-color: #bbf7d0;">
+            <div class="bank-title" style="color: #15803d;">${boxTitle}</div>
+            <div>Metode: <strong>${esc(sale.paymentMethod || 'TUNAI / CASH')}</strong></div>
+            <div>Status: <strong style="color: #15803d;">${isLunas ? 'LUNAS (Dibayar Penuh)' : 'BELUM LUNAS'}</strong></div>
+            ${opts.bankName ? `<div>Sumber Kas / Rekening: <strong>${esc(opts.bankName)}</strong></div>` : ''}
+          </div>`;
+            }
+            if (isQris) {
+              return `
+          <div class="bank-box" style="background: #f5f3ff; border-color: #ddd6fe;">
+            <div class="bank-title" style="color: #6d28d9;">${boxTitle}</div>
+            <div>Metode: <strong>${esc(sale.paymentMethod || 'QRIS')}</strong></div>
+            <div>Status: <strong style="color: #15803d;">${isLunas ? 'LUNAS (Terverifikasi)' : 'MENUNGGU PEMBAYARAN'}</strong></div>
+            <div>Rekening / Merchant: <strong>${esc(bankName)}</strong>${bankAccount && bankAccount !== 'Belum diatur' ? ` (${esc(bankAccount)})` : ''}</div>
+          </div>`;
+            }
+            return `
           <div class="bank-box">
-            <div class="bank-title">Pembayaran Transfer Bank:</div>
+            <div class="bank-title">${boxTitle}</div>
             <div>Bank: <strong>${esc(bankName)}</strong></div>
             <div>No. Rekening: <strong class="font-mono" style="font-size: 12px; color: #2563eb;">${esc(bankAccount)}</strong></div>
             <div>Atas Nama: <strong>${esc(bankHolder)}</strong></div>
-          </div>
+          </div>`;
+          })()}
           ${(() => {
             const cleanNote = (sale.notes || '')
               .replace(/\[(?:DISCOUNT|DISKON):\d+\]/gi, '')
               .replace(/\[(?:SHIPPING|ONGKIR):\d+\]/gi, '')
+              .replace(/\[ACC:[^\]]+\]/gi, '')
               .split('|')
               .map(s => s.trim())
               .filter(Boolean)
@@ -788,6 +837,13 @@ export interface PurchaseDocData {
   documentNo: string;
   date: string;
   supplierName: string;
+  supplierPhone?: string;
+  supplierAddress?: string;
+  paymentTerm?: string;
+  note?: string;
+  accountName?: string;
+  accountBankName?: string;
+  accountNumber?: string;
   totalValue: number;
   items: {
     productName?: string;
@@ -804,6 +860,30 @@ export interface PurchaseDocData {
  * Mencetak Faktur Pembelian / PO ke Supplier / Distributor dalam ukuran A4
  */
 export const printPurchaseInvoiceA4 = (docData: PurchaseDocData) => {
+  // Ekstrak metode pembayaran asli dari docData.paymentTerm atau dari catatan transaksi (format "(...)" di akhir note)
+  const rawNote = String(docData.note || '');
+  let resolvedTerm = docData.paymentTerm || '';
+  if (!resolvedTerm && rawNote) {
+    const match = rawNote.match(/\(([^)]*(?:Tunai|Cash|Transfer|QRIS|Tempo|Konsinyasi|Lunas|Hutang)[^)]*)\)/i);
+    if (match) resolvedTerm = match[1].trim();
+  }
+  if (!resolvedTerm) resolvedTerm = 'Tempo / Termin Supplier';
+
+  const termLower = resolvedTerm.toLowerCase();
+  const isLunas = termLower.includes('lunas') || termLower.startsWith('tunai') || termLower.startsWith('transfer') || termLower.startsWith('qris');
+  const badgeLabel = termLower.includes('tunai') || termLower.includes('cash')
+    ? 'TUNAI / CASH (LUNAS)'
+    : termLower.includes('qris')
+      ? 'QRIS (LUNAS)'
+      : termLower.includes('transfer')
+        ? 'TRANSFER BANK (LUNAS)'
+        : resolvedTerm.toUpperCase();
+
+  // Sinkronisasi rekening sumber jika tersimpan tag [ACC:<id>] pada catatan PO
+  const accMatch = rawNote.match(/\[ACC:([^\]]+)\]/i);
+  const allAccounts = loadLocalCashData().accounts;
+  const matchedAcc = accMatch ? allAccounts.find(a => a.id === accMatch[1].trim()) : undefined;
+
   const saleDummy: SalesTransaction = {
     id: docData.documentNo || docData.id,
     date: docData.date,
@@ -811,9 +891,11 @@ export const printPurchaseInvoiceA4 = (docData: PurchaseDocData) => {
     subtotal: docData.totalValue,
     tax: 0,
     rounding: 0,
-    paymentMethod: 'TRANSFER / KREDIT',
-    tendered: docData.totalValue,
+    paymentMethod: badgeLabel,
+    paymentStatus: isLunas ? 'PAID' : 'UNPAID',
+    tendered: isLunas ? docData.totalValue : 0,
     change: 0,
+    notes: rawNote,
     customerName: docData.supplierName,
     employeeName: 'Bagian Pembelian / Purchasing',
     items: docData.items.map(it => ({
@@ -829,8 +911,12 @@ export const printPurchaseInvoiceA4 = (docData: PurchaseDocData) => {
   printDistributorInvoice(saleDummy, {
     storeName: useSettingsStore.getState().appName || 'POS MART',
     customerName: docData.supplierName,
+    customerPhone: docData.supplierPhone || '-',
+    customerAddress: docData.supplierAddress || 'Alamat Supplier / Distributor',
     title: 'FAKTUR PEMBELIAN / PO DISTRIBUTOR',
-    paymentTerms: 'Termin Supplier / B2B'
+    paymentTerms: resolvedTerm,
+    bankName: docData.accountBankName || matchedAcc?.bankName || matchedAcc?.name || docData.accountName,
+    bankAccount: docData.accountNumber || matchedAcc?.accountNumber || matchedAcc?.name,
   });
 };
 

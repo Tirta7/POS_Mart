@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useSalesStore } from '../../store/useSalesStore';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useCustomerStore } from '../../store/useCustomerStore';
@@ -12,15 +13,32 @@ import {
   CreditCard, CheckCircle2, Printer, Copy, Download, 
   FileSpreadsheet, RefreshCw, X, MessageSquare,
   Package, Check, Tag, Eye, Info, Truck, FileText,
-  RotateCcw, Edit3, Trash2, Calendar, Clock, Sparkles
+  RotateCcw, Edit3, Trash2, Calendar, Clock, Sparkles, Wallet, Landmark
 } from 'lucide-react';
 import EditInvoiceModal from '../../components/EditInvoiceModal';
 import SalesReturnModal from '../../components/SalesReturnModal';
 import InstallmentPaymentModal from '../../components/InstallmentPaymentModal';
 import VoidTransactionModal from '../../components/VoidTransactionModal';
 import { AprioriAnalyticsTab } from '../../components/AprioriAnalyticsTab';
+import { OperationalExpensesTab } from '../../components/OperationalExpensesTab';
+import { CashAccountsTab } from '../../components/CashAccountsTab';
+import {
+  fetchExpensesFromServer,
+  loadLocalExpenses,
+  saveLocalExpenses,
+  type OperationalExpense,
+} from '../../utils/expenses';
+import {
+  fetchCashDataFromServer,
+  loadLocalCashData,
+  saveLocalCashData,
+  type CashAccount,
+  type CashManualEntry,
+} from '../../utils/cashAccounts';
+import { getSocket } from '../../utils/socket';
 
 const Reports: React.FC = () => {
+  const navigate = useNavigate();
   const { sales, fetchSales } = useSalesStore();
   const { products, fetchProducts } = useInventoryStore();
   const { suppliers, fetchSuppliers, paySupplierDebt } = useSupplierStore();
@@ -42,7 +60,93 @@ const Reports: React.FC = () => {
     fetchSuppliers();
   }, [fetchSales, fetchProducts, fetchSuppliers]);
 
-  const [activeTab, setActiveTab] = useState<'sales' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
+  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
+  const [expenses, setExpenses] = useState<OperationalExpense[]>(() => loadLocalExpenses());
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
+  const [cashEntries, setCashEntries] = useState<CashManualEntry[]>(() => loadLocalCashData().entries);
+
+  // Navigasi ke Form PO Pembelian dengan produk yang sudah otomatis terisi
+  const handleCreateRestockPO = (targetProducts: any[]) => {
+    if (!targetProducts || targetProducts.length === 0) return;
+    const restockItems: any[] = [];
+    for (const p of targetProducts) {
+      const targetMin = Math.max(1, Number(p.minStock || 5));
+      const basePurchasePrice = Number(p.purchasePrice || 0);
+      const baseSellingPrice = Number(p.price || p.sellingPrice || 0);
+      const unitLabel = p.unit || 'Pcs';
+
+      if (Array.isArray(p.variants) && p.variants.length > 0) {
+        const lowVariants = p.variants.filter((v: any) => Number(v.stock || 0) <= targetMin);
+        const variantsToAdd = lowVariants.length > 0 ? lowVariants : [p.variants[0]];
+        for (const v of variantsToAdd) {
+          const curStock = Number(v.stock || 0);
+          const suggestedQty = Math.max(1, targetMin * 2 - Math.max(0, curStock));
+          const pPrice = Number(v.purchasePrice ?? basePurchasePrice);
+          const sPrice = Number(v.price ?? baseSellingPrice);
+          restockItems.push({
+            productId: p.id,
+            name: p.name,
+            variantId: v.id,
+            variantName: v.name,
+            currentStock: curStock,
+            qty: suggestedQty,
+            purchasePrice: pPrice,
+            sellingPrice: sPrice,
+            unit: unitLabel,
+          });
+        }
+      } else {
+        const curStock = Number(p.stock || 0);
+        const suggestedQty = Math.max(1, targetMin * 2 - Math.max(0, curStock));
+        restockItems.push({
+          productId: p.id,
+          name: p.name,
+          currentStock: curStock,
+          qty: suggestedQty,
+          purchasePrice: basePurchasePrice,
+          sellingPrice: baseSellingPrice,
+          unit: unitLabel,
+        });
+      }
+    }
+    navigate('/backoffice/purchases', {
+      state: {
+        restockItems,
+        source: targetProducts.length > 1 ? 'massal' : 'single',
+      },
+    });
+  };
+
+  useEffect(() => {
+    fetchExpensesFromServer().then(setExpenses);
+    fetchCashDataFromServer().then(d => {
+      setCashAccounts(d.accounts);
+      setCashEntries(d.entries);
+    });
+    const socket = getSocket();
+    const onExpensesUpdated = (list: OperationalExpense[]) => {
+      if (Array.isArray(list)) {
+        saveLocalExpenses(list);
+        setExpenses(list);
+      }
+    };
+    const onCashUpdated = (payload: { accounts?: CashAccount[]; entries?: CashManualEntry[] }) => {
+      if (Array.isArray(payload?.accounts)) {
+        saveLocalCashData(payload.accounts);
+        setCashAccounts(payload.accounts);
+      }
+      if (Array.isArray(payload?.entries)) {
+        saveLocalCashData(undefined, payload.entries);
+        setCashEntries(payload.entries);
+      }
+    };
+    socket.on('expenses_updated', onExpensesUpdated);
+    socket.on('cash_accounts_updated', onCashUpdated);
+    return () => {
+      socket.off('expenses_updated', onExpensesUpdated);
+      socket.off('cash_accounts_updated', onCashUpdated);
+    };
+  }, []);
   const [reprint, setReprint] = useState<{ sale: SalesTransaction; options: ReceiptOptions } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -286,13 +390,18 @@ const Reports: React.FC = () => {
     return enrichedSales.filter(s => (s.paymentStatus === 'PARTIAL' || s.paymentStatus === 'UNPAID') && s.status !== 'VOID').length;
   }, [enrichedSales]);
 
-  // Summaries
+  // Summaries (terkoneksi langsung dengan Pengeluaran Operasional)
   const totalRevenue = enrichedSales.reduce((sum, sale) => sum + (sale.total || sale.subtotal || 0), 0);
   const totalTransactions = enrichedSales.length;
   const totalProfit = enrichedSales.reduce((sum, sale) => sum + sale.profitMargin, 0);
   const totalSubtotal = enrichedSales.reduce((sum, sale) => sum + (sale.subtotal || sale.total || 0), 0);
   const avgPerNota = totalTransactions ? Math.round(totalRevenue / totalTransactions) : 0;
-  const marginPct = totalSubtotal > 0 ? (totalProfit / totalSubtotal) * 100 : 0;
+  const totalAllExpenses = useMemo(
+    () => expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
+    [expenses]
+  );
+  const netProfitAfterExpenses = totalProfit - totalAllExpenses;
+  const marginPct = totalSubtotal > 0 ? (netProfitAfterExpenses / totalSubtotal) * 100 : 0;
 
   // Filtered Totals for Table Footer
   const filteredTotals = useMemo(() => {
@@ -417,7 +526,33 @@ const Reports: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <button
               type="button"
-              onClick={() => { fetchSales(); fetchProducts(); fetchSuppliers(); }}
+              onClick={() => setActiveTab('cash-accounts')}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: '6px',
+                background: '#2563eb', color: '#ffffff', border: 'none',
+                borderRadius: '10px', padding: '8px 13px', fontSize: '12.5px', fontWeight: 800,
+                cursor: 'pointer', boxShadow: '0 2px 6px rgba(37,99,235,0.22)'
+              }}
+            >
+              <Landmark size={15} />
+              <span>Kas &amp; Rekening</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('expenses')}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: '6px',
+                background: '#dc2626', color: '#ffffff', border: 'none',
+                borderRadius: '10px', padding: '8px 14px', fontSize: '12.5px', fontWeight: 800,
+                cursor: 'pointer', boxShadow: '0 2px 6px rgba(220,38,38,0.22)'
+              }}
+            >
+              <Wallet size={15} />
+              <span>+ Catat Pengeluaran</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { fetchSales(); fetchProducts(); fetchSuppliers(); fetchExpensesFromServer().then(setExpenses); }}
               style={{
                 background: '#ffffff', border: '1px solid #cbd5e1', color: '#334155',
                 padding: '8px 14px', borderRadius: '10px', fontSize: '12.5px', fontWeight: 700,
@@ -501,11 +636,19 @@ const Reports: React.FC = () => {
                 <DollarSign size={18} />
               </div>
             </div>
-            <div style={{ fontSize: isMobileScreen ? '18px' : '22px', fontWeight: 900, color: '#16a34a', lineHeight: 1.1 }}>
-              {formatIDR(totalProfit)}
+            <div style={{ fontSize: isMobileScreen ? '18px' : '22px', fontWeight: 900, color: netProfitAfterExpenses >= 0 ? '#16a34a' : '#dc2626', lineHeight: 1.1 }}>
+              {formatIDR(netProfitAfterExpenses)}
             </div>
-            <span style={{ fontSize: '11.5px', color: '#64748b', marginTop: '6px' }}>
-              Margin Bersih: <strong style={{ color: '#16a34a' }}>{marginPct.toFixed(1)}%</strong>
+            <span style={{ fontSize: '11px', color: '#64748b', marginTop: '6px' }}>
+              {totalAllExpenses > 0 ? (
+                <>
+                  Kotor: <strong>{formatIDR(totalProfit)}</strong> • Ops: <strong style={{ color: '#dc2626' }}>−{formatIDR(totalAllExpenses)}</strong>
+                </>
+              ) : (
+                <>
+                  Margin Bersih: <strong style={{ color: '#16a34a' }}>{marginPct.toFixed(1)}%</strong>
+                </>
+              )}
             </span>
           </div>
 
@@ -600,6 +743,64 @@ const Reports: React.FC = () => {
           }}>
             {filteredSales.length}
           </span>
+        </button>
+
+        {/* Tab 1B: Pengeluaran Operasional */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('expenses')}
+          style={{
+            flex: isMobileScreen ? 1.1 : 'initial', border: 'none',
+            background: activeTab === 'expenses' ? '#ffffff' : 'transparent',
+            color: activeTab === 'expenses' ? '#dc2626' : '#475569',
+            borderRadius: '9px', padding: '7px 16px',
+            fontSize: '12.5px', fontWeight: activeTab === 'expenses' ? 800 : 600,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'expenses' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            transition: 'all 0.15s'
+          }}
+        >
+          <Wallet size={14} />
+          <span>Pengeluaran</span>
+          {expenses.length > 0 && (
+            <span style={{
+              background: activeTab === 'expenses' ? '#dc2626' : '#fee2e2',
+              color: activeTab === 'expenses' ? '#ffffff' : '#dc2626',
+              borderRadius: '999px', padding: '1px 7px', fontSize: '10.5px', fontWeight: 800
+            }}>
+              {expenses.length}
+            </span>
+          )}
+        </button>
+
+        {/* Tab 1C: Buku Kas & Multi-Rekening */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('cash-accounts')}
+          style={{
+            flex: isMobileScreen ? 1.1 : 'initial', border: 'none',
+            background: activeTab === 'cash-accounts' ? '#ffffff' : 'transparent',
+            color: activeTab === 'cash-accounts' ? '#2563eb' : '#475569',
+            borderRadius: '9px', padding: '7px 15px',
+            fontSize: '12.5px', fontWeight: activeTab === 'cash-accounts' ? 800 : 600,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'cash-accounts' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            transition: 'all 0.15s'
+          }}
+        >
+          <Landmark size={14} />
+          <span>Kas &amp; Rekening</span>
+          {cashAccounts.length > 0 && (
+            <span style={{
+              background: activeTab === 'cash-accounts' ? '#2563eb' : '#dbeafe',
+              color: activeTab === 'cash-accounts' ? '#ffffff' : '#1d4ed8',
+              borderRadius: '999px', padding: '1px 7px', fontSize: '10.5px', fontWeight: 800
+            }}>
+              {cashAccounts.length}
+            </span>
+          )}
         </button>
 
         {/* Tab 2: Peringatan Stok */}
@@ -1446,16 +1647,17 @@ const Reports: React.FC = () => {
                     {topLowStockItem.name} (Sisa: <strong style={{ color: '#dc2626' }}>{topLowStockItem.stock} {topLowStockItem.unit}</strong>)
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
-                    <a
-                      href="#/backoffice/purchases"
+                    <button
+                      type="button"
+                      onClick={() => handleCreateRestockPO([topLowStockItem])}
                       style={{
                         background: '#ffffff', border: '1px solid #fecaca', color: '#dc2626',
                         borderRadius: '999px', padding: '4px 12px', fontSize: '11.5px', fontWeight: 700,
-                        textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap'
                       }}
                     >
                       Buat PO Restock →
-                    </a>
+                    </button>
                     <span style={{ fontSize: '11px', color: '#94a3b8' }}>
                       Min. stok: {topLowStockItem.minStock || 1} {topLowStockItem.unit}
                     </span>
@@ -1730,15 +1932,17 @@ const Reports: React.FC = () => {
                   Daftar Produk Di Bawah Batas Minimum Stok ({lowStockItems.length} Produk)
                 </span>
               </div>
-              <a
-                href="#/backoffice/purchases"
+              <button
+                type="button"
+                disabled={lowStockItems.length === 0}
+                onClick={() => handleCreateRestockPO(lowStockItems)}
                 style={{
-                  background: '#dc2626', color: '#ffffff', borderRadius: '8px', padding: '6px 14px',
-                  fontSize: '12px', fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px'
+                  background: lowStockItems.length === 0 ? '#94a3b8' : '#dc2626', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '7px 14px',
+                  fontSize: '12px', fontWeight: 700, cursor: lowStockItems.length === 0 ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap'
                 }}
               >
-                <Package size={14} /> Buat PO Pembelian Massal
-              </a>
+                <Package size={14} /> Buat PO Pembelian Massal ({lowStockItems.length})
+              </button>
             </div>
 
             {/* Table */}
@@ -1814,16 +2018,17 @@ const Reports: React.FC = () => {
                             </span>
                           </td>
                           <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                            <a
-                              href="#/backoffice/purchases"
+                            <button
+                              type="button"
+                              onClick={() => handleCreateRestockPO([p])}
                               style={{
                                 background: '#ffffff', border: '1px solid #fecaca', color: '#dc2626',
-                                borderRadius: '8px', padding: '5px 12px', fontSize: '11.5px', fontWeight: 700,
-                                textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                                borderRadius: '8px', padding: '6px 12px', fontSize: '11.5px', fontWeight: 700,
+                                cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap'
                               }}
                             >
                               Buat PO Restock →
-                            </a>
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1876,16 +2081,17 @@ const Reports: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
-                    <a
-                      href="#/backoffice/purchases"
+                    <button
+                      type="button"
+                      onClick={() => handleCreateRestockPO([p])}
                       style={{
-                        background: '#dc2626', color: 'white', textDecoration: 'none',
+                        background: '#dc2626', color: 'white', border: 'none',
                         borderRadius: '8px', padding: '6px 14px', fontSize: '12px', fontWeight: 700,
-                        display: 'inline-flex', alignItems: 'center', gap: '6px'
+                        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap'
                       }}
                     >
                       <Package size={13} /> Buat PO Pembelian
-                    </a>
+                    </button>
                   </div>
                 </div>
               ))
@@ -2158,6 +2364,36 @@ const Reports: React.FC = () => {
             </div>
           </div>
         )
+      )}
+
+      {/* =====================================================================
+          TAB 1B: PENGELUARAN OPERASIONAL (TERKONEKSI KE LABA BERSIH)
+          ===================================================================== */}
+      {activeTab === 'expenses' && (
+        <OperationalExpensesTab
+          expenses={expenses}
+          onExpensesChange={setExpenses}
+          accounts={cashAccounts}
+          grossSalesProfit={totalProfit}
+          totalRevenue={totalRevenue}
+          startDate=""
+          endDate=""
+          defaultPicName="Administrator"
+        />
+      )}
+
+      {/* =====================================================================
+          TAB 1C: BUKU KAS & MULTI-REKENING USAHA
+          ===================================================================== */}
+      {activeTab === 'cash-accounts' && (
+        <CashAccountsTab
+          accounts={cashAccounts}
+          entries={cashEntries}
+          sales={sales}
+          expenses={expenses}
+          onAccountsChange={setCashAccounts}
+          onEntriesChange={setCashEntries}
+        />
       )}
 
       {/* =====================================================================

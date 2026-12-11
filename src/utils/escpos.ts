@@ -421,8 +421,18 @@ export const buildReceiptEscPos = async (
   }
 
   if (sale.notes) {
-    builder.divider('-');
-    builder.text(`Catatan: ${sale.notes}`);
+    const cleanEscNote = String(sale.notes)
+      .replace(/\[(?:DISCOUNT|DISKON):\d+\]/gi, '')
+      .replace(/\[(?:SHIPPING|ONGKIR):\d+\]/gi, '')
+      .replace(/\[ACC:[^\]]+\]/gi, '')
+      .split('|')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .join(' • ');
+    if (cleanEscNote) {
+      builder.divider('-');
+      builder.text(`Catatan: ${cleanEscNote}`);
+    }
   }
 
   builder.divider('-');
