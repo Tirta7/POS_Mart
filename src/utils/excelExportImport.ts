@@ -1,4 +1,6 @@
 import * as XLSX from 'xlsx';
+import { computeAccountsLedger, type CashAccount, type CashManualEntry } from './cashAccounts';
+import type { OperationalExpense } from './expenses';
 
 export interface ExportDataPayload {
   storeName?: string;
@@ -24,6 +26,9 @@ export interface ExportDataPayload {
   suppliers?: any[];
   users?: any[];
   drafts?: any[];
+  expenses?: OperationalExpense[];
+  cashAccounts?: CashAccount[];
+  cashEntries?: CashManualEntry[];
 }
 
 export interface ParsedImportData {
@@ -82,15 +87,59 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
   const storeTitle = (data.storeName || 'POS_Mart').replace(/[^a-zA-Z0-9_-]/g, '_');
   const filename = customName || `${storeTitle}_Master_Data_${dateStr}.xlsx`;
 
+  // Ekstrak Pengeluaran Operasional & Multi-Rekening dari payload atau dari tabel drafts
+  const parseDraftArray = <T,>(key: string): T[] => {
+    const row = (data.drafts || []).find((d: any) => d?.key === key);
+    if (!row || !row.value) return [];
+    try {
+      const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const expensesList: OperationalExpense[] = Array.isArray(data.expenses)
+    ? data.expenses
+    : parseDraftArray<OperationalExpense>('operational_expenses');
+  const cashAccountsList: CashAccount[] = Array.isArray(data.cashAccounts)
+    ? data.cashAccounts
+    : parseDraftArray<CashAccount>('cash_accounts');
+  const cashEntriesList: CashManualEntry[] = Array.isArray(data.cashEntries)
+    ? data.cashEntries
+    : parseDraftArray<CashManualEntry>('cash_entries');
+
+  const totalOperationalExpenses = expensesList.reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  // Mapping transaksi kasir ke format SalesTransaction agar kalkulasi Buku Kas & Rekening 100% sinkron
+  const mappedSalesForLedger: any[] = (data.transactions || []).map((t: any) => ({
+    id: t.receipt_number || t.id,
+    receiptNumber: t.receipt_number,
+    date: t.created_at || t.date,
+    total: Number(t.total_amount ?? t.total ?? 0),
+    subtotal: Number(t.total_amount ?? t.subtotal ?? 0),
+    paymentMethod: t.payment_method || t.paymentMethod || 'TUNAI',
+    paymentStatus: t.payment_status || t.paymentStatus || 'PAID',
+    paidAmount: t.paid_amount != null ? Number(t.paid_amount) : Number(t.total_amount ?? t.total ?? 0),
+    status: t.status || 'COMPLETED',
+    customerName: t.customer_name || t.customerName || 'Umum',
+    notes: t.notes || '',
+    items: t.items || [],
+  }));
+  const ledgerResult = computeAccountsLedger(cashAccountsList, cashEntriesList, mappedSalesForLedger, expensesList);
+
   // 1. SHEET: RINGKASAN & LAPORAN ANALITIK
   const analyticsRows: any[] = [
     { 'INDIKATOR': 'Nama Toko / Swalayan', 'NILAI': data.storeName || 'POS Mart' },
     { 'INDIKATOR': 'Waktu Export Data', 'NILAI': new Date().toLocaleString('id-ID') },
     { 'INDIKATOR': '', 'NILAI': '' },
-    { 'INDIKATOR': '--- REKAPITULASI PENJUALAN ---', 'NILAI': '' },
+    { 'INDIKATOR': '--- REKAPITULASI PENJUALAN & KEUANGAN ---', 'NILAI': '' },
     { 'INDIKATOR': 'Total Omset Penjualan (Rp)', 'NILAI': formatCurrency(data.analytics?.totalSalesAmount) },
     { 'INDIKATOR': 'Total Transaksi Kasir', 'NILAI': data.analytics?.totalTransactions || 0 },
     { 'INDIKATOR': 'Rata-rata Nilai Belanja / Nota (Rp)', 'NILAI': formatCurrency(data.analytics?.averageBasketSize) },
+    { 'INDIKATOR': 'Total Pengeluaran Operasional (Rp)', 'NILAI': formatCurrency(totalOperationalExpenses) },
+    { 'INDIKATOR': 'Jumlah Catatan Pengeluaran Operasional', 'NILAI': expensesList.length },
+    { 'INDIKATOR': 'Total Saldo Gabungan Kas & Rekening (Rp)', 'NILAI': formatCurrency(ledgerResult.totalBalanceAll) },
+    { 'INDIKATOR': 'Jumlah Rekening / Dompet Aktif', 'NILAI': cashAccountsList.length },
     { 'INDIKATOR': '', 'NILAI': '' },
     { 'INDIKATOR': '--- NILAI ASET & INVENTARIS ---', 'NILAI': '' },
     { 'INDIKATOR': 'Total Ragam Produk', 'NILAI': data.analytics?.totalProductsCount || (data.products?.length || 0) },
@@ -447,6 +496,63 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
   const wsTransactions = XLSX.utils.json_to_sheet(transactionRows);
   setSheetCols(wsTransactions, [6, 24, 20, 25, 20, 16, 22, 20]);
   XLSX.utils.book_append_sheet(wb, wsTransactions, 'Transaksi Kasir');
+
+  // 10. SHEET: PENGELUARAN OPERASIONAL
+  const accountNameById = new Map(cashAccountsList.map(a => [a.id, a.name]));
+  const expenseRows = expensesList.length > 0
+    ? expensesList.map((e, idx) => ({
+        'No': idx + 1,
+        'Tanggal': e.date || '-',
+        'Kategori': e.category || 'Lainnya',
+        'Keterangan': e.title || '-',
+        'Nominal (Rp)': formatCurrency(e.amount),
+        'Sumber Dana / Rekening': accountNameById.get(e.paymentMethod) || e.paymentMethod || 'TUNAI',
+        'PIC / Kasir': e.picName || '-',
+        'Catatan': e.note || '-'
+      }))
+    : [{ 'Info': 'Belum ada catatan pengeluaran operasional' }];
+  const wsExpenses = XLSX.utils.json_to_sheet(expenseRows);
+  setSheetCols(wsExpenses, [6, 14, 20, 32, 18, 24, 18, 28]);
+  XLSX.utils.book_append_sheet(wb, wsExpenses, 'Pengeluaran Operasional');
+
+  // 11. SHEET: KAS & REKENING (RINGKASAN SALDO)
+  const accountRows = ledgerResult.summaries.length > 0
+    ? ledgerResult.summaries.map((s, idx) => ({
+        'No': idx + 1,
+        'Nama Rekening': s.account.name,
+        'Jenis': s.account.type === 'CASH' ? 'Kas Laci Tunai' : s.account.type === 'EWALLET' ? 'E-Wallet' : 'Rekening Bank',
+        'Bank / Penyedia': s.account.bankName || '-',
+        'No. Rekening': s.account.accountNumber || '-',
+        'Auto Metode POS': (s.account.autoMethods || []).join(', ') || 'Manual',
+        'Mulai Hitung Tanggal': s.account.startDate || '-',
+        'Saldo Awal (Rp)': formatCurrency(s.account.initialBalance),
+        'Total Masuk (Rp)': formatCurrency(s.totalIn),
+        'Total Keluar (Rp)': formatCurrency(s.totalOut),
+        'Saldo Akhir (Rp)': formatCurrency(s.currentBalance)
+      }))
+    : [{ 'Info': 'Belum ada rekening kas/bank terdaftar' }];
+  const wsAccounts = XLSX.utils.json_to_sheet(accountRows);
+  setSheetCols(wsAccounts, [6, 24, 16, 18, 20, 22, 18, 18, 18, 18, 20]);
+  ensureTextColumns(wsAccounts, ['No. Rekening']);
+  XLSX.utils.book_append_sheet(wb, wsAccounts, 'Kas & Rekening');
+
+  // 12. SHEET: BUKU MUTASI REKENING
+  const ledgerExportRows = ledgerResult.ledgerRows.length > 0
+    ? ledgerResult.ledgerRows.map((r, idx) => ({
+        'No': idx + 1,
+        'Tanggal': r.date,
+        'Rekening': r.accountName,
+        'Jenis Mutasi': r.source,
+        'Keterangan': r.title,
+        'Catatan': r.note || '-',
+        'Masuk (+) (Rp)': formatCurrency(r.credit),
+        'Keluar (-) (Rp)': formatCurrency(r.debit),
+        'Saldo Berjalan (Rp)': formatCurrency(r.runningBalance)
+      }))
+    : [{ 'Info': 'Belum ada mutasi rekening' }];
+  const wsLedger = XLSX.utils.json_to_sheet(ledgerExportRows);
+  setSheetCols(wsLedger, [6, 14, 24, 16, 36, 28, 18, 18, 20]);
+  XLSX.utils.book_append_sheet(wb, wsLedger, 'Buku Mutasi Rekening');
 
   // Simpan file
   XLSX.writeFile(wb, filename);

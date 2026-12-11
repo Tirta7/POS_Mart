@@ -237,7 +237,7 @@ export const ExportImportSettings: React.FC = () => {
                 </span>
               </div>
               <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
-                Unduh 1 file arsip terkompresi (<code>.posbackup.gz</code>) berisi seluruh produk <b>beserta ratusan foto produk/varian, rekaman Visual AI, Paket Bundle, Expiry Date, Aturan Apriori, &amp; Pengaturan</b>. Unggah di PC client Docker lain agar semua gambar langsung muncul otomatis tanpa foto ulang.
+                Unduh 1 file arsip terkompresi (<code>.posbackup.gz</code>) berisi seluruh produk <b>beserta ratusan foto produk/varian, rekaman Visual AI, Paket Bundle, Expiry Date, Aturan Apriori, Pengeluaran Operasional, Buku Kas &amp; Rekening, &amp; Pengaturan</b>. Unggah di PC client Docker lain agar semua gambar &amp; data keuangan langsung muncul otomatis tanpa setting ulang.
               </p>
             </div>
           </div>
@@ -391,15 +391,18 @@ export const ExportImportSettings: React.FC = () => {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             {[
-              { icon: '📦', label: 'Manajemen Stok' },
+              { icon: '📦', label: 'Manajemen Stok & Varian' },
               { icon: '🔄', label: 'Mutasi Stok' },
-              { icon: '🛒', label: 'Pembelian Supplier' },
+              { icon: '🛒', label: 'Pembelian Supplier (PO)' },
               { icon: '👥', label: 'Data Pelanggan' },
-              { icon: '🛍️', label: 'Riwayat Pembelian' },
+              { icon: '🛍️', label: 'Riwayat Order Pelanggan' },
               { icon: '🏢', label: 'Data Supplier & Hutang' },
               { icon: '👤', label: 'Data Karyawan' },
               { icon: '📊', label: 'Laporan & Analitik' },
-              { icon: '🧾', label: 'Daftar Nota Penjualan' }
+              { icon: '🧾', label: 'Daftar Nota Penjualan' },
+              { icon: '💸', label: 'Pengeluaran Operasional' },
+              { icon: '🏦', label: 'Kas & Rekening' },
+              { icon: '📒', label: 'Buku Mutasi Rekening' }
             ].map((item, idx) => (
               <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#f8fafc', border: '1px solid #f1f5f9', padding: '8px 12px', borderRadius: '8px', fontSize: '12px', fontWeight: 600, color: '#334155' }}>
                 <span>{item.icon}</span>
