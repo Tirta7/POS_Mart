@@ -11,5 +11,11 @@ INSTALLER_*
 docs
 tests
 scratch
+proposal
+*.mp4
+*.m4a
+*.pdf
+*.docx
+*.pptx
 *.log
 .env
