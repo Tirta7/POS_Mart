@@ -66,5 +66,6 @@ export const recordStockMutation = (
     note,
     customerId: meta?.customerId,
     customerName: meta?.customerName,
-  });
+    skipStockUpdate: true,
+  } as any);
 };

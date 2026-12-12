@@ -108,6 +108,17 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
     ? data.cashEntries
     : parseDraftArray<CashManualEntry>('cash_entries');
 
+  const rackMap: Record<string, string> = (() => {
+    const row = (data.drafts || []).find((d: any) => d?.key === 'rack_locations');
+    if (!row || !row.value) return {};
+    try {
+      const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+      return parsed?.assignments && typeof parsed.assignments === 'object' ? parsed.assignments : {};
+    } catch {
+      return {};
+    }
+  })();
+
   const totalOperationalExpenses = expensesList.reduce((s, e) => s + Number(e.amount || 0), 0);
 
   // Mapping transaksi kasir ke format SalesTransaction agar kalkulasi Buku Kas & Rekening 100% sinkron
@@ -249,6 +260,7 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
       'ID Produk': p.id ? String(p.id) : '',
       'Nama Produk': p.name,
       'Kategori': categoryName,
+      'Posisi Rak': p.id && rackMap[p.id] ? rackMap[p.id] : '',
       'SKU / Kode Rak': skuVal ? String(skuVal) : '',
       'Barcode Dus (Karton)': boxBarcodeVal ? String(boxBarcodeVal) : '',
       'Barcode Eceran (Satuan)': retailBarcodeVal ? String(retailBarcodeVal) : '',

@@ -1932,6 +1932,7 @@ app.post('/api/saas/stock-transactions', async (req, res) => {
     const supplierId = data.supplierId || null;
     const note = data.note || null;
     const onCredit = data.onCredit !== false; // default: pembelian dari supplier = hutang
+    const skipStockUpdate = Boolean(data.skipStockUpdate); // true bila stok sudah diperbarui lewat updateProduct/addProduct sebelumnya (hanya catat log mutasi)
 
     const transaction = await prisma.$transaction(async (tx) => {
       // --- Validasi header ---
@@ -2073,28 +2074,30 @@ app.post('/api/saas/stock-transactions', async (req, res) => {
           }
         });
 
-        if (variantId) {
-          await tx.productVariant.update({
-            where: { id: variantId },
-            data: { stock: { increment: l.stockChange } }
+        if (!skipStockUpdate) {
+          if (variantId) {
+            await tx.productVariant.update({
+              where: { id: variantId },
+              data: { stock: { increment: l.stockChange } }
+            });
+          }
+
+          const productUpdate = { stock: { increment: l.stockChange } };
+          // Barang masuk dari pembelian -> HPP produk dihitung rata-rata tertimbang (weighted average)
+          if (type === 'IN' && l.price > 0) {
+            const oldQty = Math.max(0, l.product.stock);
+            const newQty = oldQty + Math.abs(l.qty);
+            const rawAvg = ((oldQty * (l.product.purchase_price || 0)) + (Math.abs(l.qty) * l.price)) / newQty;
+            productUpdate.purchase_price = newQty > 0 ? Number(rawAvg.toFixed(4)) : l.price;
+            // Produk dengan beberapa baris varian: stok awal baris berikutnya harus ikut yang terbaru
+            l.product.stock = newQty;
+            l.product.purchase_price = productUpdate.purchase_price;
+          }
+          await tx.product.update({
+            where: { id: l.product.id },
+            data: productUpdate
           });
         }
-
-        const productUpdate = { stock: { increment: l.stockChange } };
-        // Barang masuk dari pembelian -> HPP produk dihitung rata-rata tertimbang (weighted average)
-        if (type === 'IN' && l.price > 0) {
-          const oldQty = Math.max(0, l.product.stock);
-          const newQty = oldQty + Math.abs(l.qty);
-          const rawAvg = ((oldQty * (l.product.purchase_price || 0)) + (Math.abs(l.qty) * l.price)) / newQty;
-          productUpdate.purchase_price = newQty > 0 ? Number(rawAvg.toFixed(4)) : l.price;
-          // Produk dengan beberapa baris varian: stok awal baris berikutnya harus ikut yang terbaru
-          l.product.stock = newQty;
-          l.product.purchase_price = productUpdate.purchase_price;
-        }
-        await tx.product.update({
-          where: { id: l.product.id },
-          data: productUpdate
-        });
       }
 
       // --- Hutang supplier (satu transaksi DB dengan stok: gagal = rollback semua) ---
@@ -2648,6 +2651,107 @@ async function saveTenantDraftArray(tenantId, key, list) {
     create: { tenant_id: tenantId, key, value: JSON.stringify(list) }
   });
 }
+
+// =========================================================================
+// POSISI RAK & DENAH LOKASI BARANG (Disimpan di prisma.draft key 'rack_locations')
+// =========================================================================
+const DEFAULT_RACK_CONFIG = {
+  aisles: ['A', 'B', 'C', 'D'],
+  sections: 5,
+  tiers: 5,
+  includeTop: true,
+  aisleLabels: {
+    A: 'Lorong A',
+    B: 'Lorong B',
+    C: 'Lorong C',
+    D: 'Lorong D',
+  },
+};
+
+async function loadTenantRacks(tenantId) {
+  try {
+    const row = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'rack_locations' } },
+    });
+    if (!row || !row.value) return { config: { ...DEFAULT_RACK_CONFIG }, assignments: {} };
+    const parsed = JSON.parse(row.value);
+    return {
+      config: { ...DEFAULT_RACK_CONFIG, ...(parsed?.config || {}) },
+      assignments: parsed?.assignments && typeof parsed.assignments === 'object' ? parsed.assignments : {},
+    };
+  } catch {
+    return { config: { ...DEFAULT_RACK_CONFIG }, assignments: {} };
+  }
+}
+
+async function saveTenantRacks(tenantId, state) {
+  await prisma.draft.upsert({
+    where: { tenant_id_key: { tenant_id: tenantId, key: 'rack_locations' } },
+    update: { value: JSON.stringify(state) },
+    create: { tenant_id: tenantId, key: 'rack_locations', value: JSON.stringify(state) },
+  });
+}
+
+app.get('/api/saas/racks', async (req, res) => {
+  try {
+    const state = await loadTenantRacks(req.tenantId);
+    res.json(state);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/saas/racks/config', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const current = await loadTenantRacks(tenantId);
+    const b = req.body || {};
+    const aisles = Array.isArray(b.aisles) && b.aisles.length > 0
+      ? b.aisles.map(x => String(x).trim().toUpperCase()).filter(Boolean)
+      : current.config.aisles;
+    const nextConfig = {
+      aisles,
+      sections: Math.max(1, Math.min(20, Number(b.sections) || current.config.sections || 5)),
+      tiers: Math.max(1, Math.min(10, Number(b.tiers) || current.config.tiers || 5)),
+      includeTop: b.includeTop !== undefined ? Boolean(b.includeTop) : current.config.includeTop,
+      aisleLabels: b.aisleLabels && typeof b.aisleLabels === 'object' ? b.aisleLabels : (current.config.aisleLabels || {}),
+    };
+    const nextState = { config: nextConfig, assignments: current.assignments };
+    await saveTenantRacks(tenantId, nextState);
+    const io = getIo();
+    if (io) io.to(tenantId).emit('racks_updated', nextState);
+    res.json({ success: true, ...nextState });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/racks/assign', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const current = await loadTenantRacks(tenantId);
+    const updates = req.body?.assignments;
+    if (!updates || typeof updates !== 'object') {
+      return res.status(400).json({ error: 'Payload assignments wajib berupa objek.' });
+    }
+    const nextMap = { ...current.assignments };
+    for (const [productId, rackCode] of Object.entries(updates)) {
+      const cleaned = rackCode ? String(rackCode).trim().toUpperCase() : '';
+      if (!cleaned) {
+        delete nextMap[productId];
+      } else {
+        nextMap[productId] = cleaned;
+      }
+    }
+    const nextState = { config: current.config, assignments: nextMap };
+    await saveTenantRacks(tenantId, nextState);
+    const io = getIo();
+    if (io) io.to(tenantId).emit('racks_updated', nextState);
+    res.json({ success: true, ...nextState });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 app.get('/api/saas/cash-accounts', async (req, res) => {
   try {

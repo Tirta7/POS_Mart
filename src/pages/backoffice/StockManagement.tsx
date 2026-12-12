@@ -7,6 +7,14 @@ import { VisionCaptureModal } from '../../components/VisionCaptureModal';
 import { BulkPriceUpdateModal } from '../../components/BulkPriceUpdateModal';
 import { BulkShelfLabelModal } from '../../components/BulkShelfLabelModal';
 import { StockOpnameModal } from '../../components/StockOpnameModal';
+import { RackManagerModal } from '../../components/RackManagerModal';
+import { RackVisualDiagram } from '../../components/RackVisualDiagram';
+import {
+  loadLocalRacks,
+  fetchRacksFromServer,
+  saveLocalRacks,
+  type RackState,
+} from '../../utils/racks';
 import {
   loadLocalBundles,
   fetchBundlesFromServer,
@@ -28,7 +36,7 @@ import { getSocket } from '../../utils/socket';
 import { 
   Plus, Save, CheckCircle, PackageCheck, Edit2, Trash2, X, ArrowDownToLine, 
   Camera, Search, FileText, AlertTriangle, Printer, LayoutGrid, Package, 
-  Eye, EyeOff, RefreshCw, Download, DollarSign, TrendingUp, Copy, Check, Tag, Layers, ClipboardCheck, Calendar 
+  Eye, EyeOff, RefreshCw, Download, DollarSign, TrendingUp, Copy, Check, Tag, Layers, ClipboardCheck, Calendar, MapPin 
 } from 'lucide-react';
 import { generateInternalBarcode, isInternalBarcode, generateAutoSKU } from '../../utils/barcode';
 import { recordStockMutation, makeDocNo } from '../../utils/stockMutation';
@@ -64,6 +72,9 @@ const StockManagement: React.FC = () => {
   const [isShelfLabelOpen, setIsShelfLabelOpen] = useState(false);
   const [shelfLabelInitIds, setShelfLabelInitIds] = useState<string[] | undefined>(undefined);
   const [isOpnameOpen, setIsOpnameOpen] = useState(false);
+  const [rackState, setRackState] = useState<RackState>(() => loadLocalRacks());
+  const [isRackManagerOpen, setIsRackManagerOpen] = useState(false);
+  const [rackLocatorTarget, setRackLocatorTarget] = useState<{ productName: string; code: string } | null>(null);
   const [expiryMap, setExpiryMap] = useState<Record<string, string>>({});
   const [expiryDate, setExpiryDate] = useState<string>('');
   const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
@@ -78,6 +89,15 @@ const StockManagement: React.FC = () => {
   useEffect(() => {
     fetchBundlesFromServer().then(setBundles);
     fetchVisionProfilesFromServer().then(res => setVisionProfiles(res.profiles));
+    fetchRacksFromServer().then(setRackState);
+    const sockRacks = getSocket();
+    const onRacksUpdated = (payload: any) => {
+      if (payload?.config && payload?.assignments) {
+        saveLocalRacks(payload);
+        setRackState(payload);
+      }
+    };
+    sockRacks.on('racks_updated', onRacksUpdated);
     fetch('/api/saas/products/expiry', { headers: { 'x-tenant-id': 'TID-DEMO-123' } })
       .then(r => (r.ok ? r.json() : null))
       .then(d => { if (d?.expiryMap && typeof d.expiryMap === 'object') setExpiryMap(d.expiryMap); })
@@ -1631,6 +1651,20 @@ const StockManagement: React.FC = () => {
           <button
             type="button"
             className="bo-btn bo-btn-secondary"
+            onClick={() => setIsRackManagerOpen(true)}
+            title="Atur posisi rak massal per kategori, Mode Scan-to-Rack, dan lihat denah lokasi barang"
+            style={{
+              height: '34px', padding: '0 11px', fontSize: '12px', borderRadius: '9px',
+              backgroundColor: '#fef2f2', borderColor: '#fecaca', color: '#dc2626',
+              fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px'
+            }}
+          >
+            <MapPin size={14} /> <span>Posisi Rak</span>
+          </button>
+
+          <button
+            type="button"
+            className="bo-btn bo-btn-secondary"
             onClick={() => setIsBulkPriceOpen(true)}
             title="Naikkan atau turunkan harga banyak produk sekaligus per kategori atau pilihan"
             style={{
@@ -2201,6 +2235,19 @@ const StockManagement: React.FC = () => {
                                 <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.2px' }}>
                                   {p.name}
                                 </span>
+                                {rackState.assignments[p.id] && (
+                                  <span
+                                    onClick={() => setRackLocatorTarget({ productName: p.name, code: rackState.assignments[p.id] })}
+                                    title={`Posisi Rak ${rackState.assignments[p.id]} — klik untuk lihat gambar denah rak`}
+                                    style={{
+                                      fontSize: '9.5px', fontWeight: 900, cursor: 'pointer', fontFamily: 'monospace',
+                                      backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fca5a5',
+                                      padding: '1px 6px', borderRadius: '999px'
+                                    }}
+                                  >
+                                    📍 {rackState.assignments[p.id]}
+                                  </span>
+                                )}
                                 {visionCount > 0 && (
                                   <span
                                     onClick={() => setQuickVisionProduct(p)}
@@ -5237,6 +5284,52 @@ const StockManagement: React.FC = () => {
           }
         }}
       />
+
+      <RackManagerModal
+        isOpen={isRackManagerOpen}
+        onClose={() => setIsRackManagerOpen(false)}
+        products={products}
+        rackState={rackState}
+        onRackStateChange={setRackState}
+      />
+
+      {rackLocatorTarget && (
+        <div
+          style={{
+            position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10050, padding: '16px',
+          }}
+          onClick={() => setRackLocatorTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff', borderRadius: '16px', padding: '18px', width: '760px', maxWidth: '96vw',
+              maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.32)',
+              display: 'flex', flexDirection: 'column', gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontSize: '15px', fontWeight: 900, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <MapPin size={18} color="#dc2626" /> Denah Lokasi Barang di Rak
+              </div>
+              <button
+                type="button"
+                onClick={() => setRackLocatorTarget(null)}
+                style={{ border: 'none', background: '#f1f5f9', borderRadius: '8px', padding: '6px', cursor: 'pointer', color: '#475569' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <RackVisualDiagram
+              config={rackState.config}
+              highlightedCode={rackLocatorTarget.code}
+              assignments={rackState.assignments}
+              productName={rackLocatorTarget.productName}
+            />
+          </div>
+        </div>
+      )}
     </div>
 
   );

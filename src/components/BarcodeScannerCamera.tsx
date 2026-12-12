@@ -12,6 +12,12 @@ import {
   type VisionProductProfile,
   type VisionMatchCandidate,
 } from '../utils/visionAi';
+import {
+  loadLocalRacks,
+  fetchRacksFromServer,
+  type RackState,
+} from '../utils/racks';
+import { RackVisualDiagram } from './RackVisualDiagram';
 
 interface CatalogProductLite {
   id: string;
@@ -56,6 +62,12 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
   onVisionSelect,
 }) => {
   const [scanMode, setScanMode] = useState<'barcode' | 'vision'>('barcode');
+  const [rackState, setRackState] = useState<RackState>(() => loadLocalRacks());
+  useEffect(() => {
+    let active = true;
+    fetchRacksFromServer().then((st) => { if (active) setRackState(st); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [error, setError] = useState<string>('Meminta izin akses kamera...');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -703,11 +715,11 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                       padding: '16px', zIndex: 15, animation: 'fadeInOverlay 0.16s ease'
                     }}>
                       <div style={{
-                        width: '100%', maxWidth: '330px',
+                        width: '100%', maxWidth: '340px',
                         background: '#ffffff', color: '#0f172a',
-                        borderRadius: '16px', padding: '14px 16px',
+                        borderRadius: '16px', padding: '12px 14px',
                         boxShadow: '0 20px 44px rgba(0,0,0,0.45)',
-                        display: 'flex', flexDirection: 'column', gap: '10px',
+                        display: 'flex', flexDirection: 'column', gap: '9px',
                         border: '2px solid #22c55e'
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
@@ -744,6 +756,29 @@ const BarcodeScannerCamera: React.FC<BarcodeScannerCameraProps> = ({
                             </div>
                           </div>
                         </div>
+
+                        {/* Denah Visual Posisi Rak Produk Terdeteksi */}
+                        {(() => {
+                          const rCode = rackState.assignments[pendingVisionConfirm.productId];
+                          if (rCode) {
+                            return (
+                              <RackVisualDiagram
+                                config={rackState.config}
+                                highlightedCode={rCode}
+                                assignments={rackState.assignments}
+                                mini={true}
+                              />
+                            );
+                          }
+                          return (
+                            <div style={{
+                              background: '#fffbeb', border: '1px dashed #fcd34d', borderRadius: '8px',
+                              padding: '6px 10px', fontSize: '11px', fontWeight: 700, color: '#92400e',
+                            }}>
+                              📍 Posisi rak belum diatur — atur cepat di <b>Manajemen Stok → Posisi Rak</b>.
+                            </div>
+                          );
+                        })()}
 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '2px' }}>
                           <button

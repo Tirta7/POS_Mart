@@ -6,7 +6,7 @@ import {
   LayoutGrid, Plus, Minus, X, LogOut, Camera, ChevronUp, Settings2,
   Grid, List, Tag, Edit3, Check,
   AlertCircle, RefreshCw, ChevronDown, CheckCircle2, Layers,
-  Clock, Monitor, Sparkles, Landmark, Wallet
+  Clock, Monitor, Sparkles, Landmark, Wallet, MapPin
 } from 'lucide-react';
 import './index.css';
 import { useNavigate, Link } from 'react-router-dom';
@@ -63,6 +63,13 @@ import {
   EXPENSE_CATEGORIES,
   createExpenseOnServer,
 } from './utils/expenses';
+import {
+  loadLocalRacks,
+  fetchRacksFromServer,
+  saveLocalRacks,
+  type RackState,
+} from './utils/racks';
+import { RackVisualDiagram } from './components/RackVisualDiagram';
 
 /** Tanggal & jam real-time (mengikuti jam perangkat), diperbarui tiap detik. */
 function LiveClock() {
@@ -187,6 +194,41 @@ function App() {
   const { customers, addOrderToCustomer } = useCustomerStore();
   const { heldOrders, holdOrder, removeHeldOrder } = useHoldStore();
   const [paymentMethod, setPaymentMethod] = useState('TUNAI');
+  const [rackState, setRackState] = useState<RackState>(() => loadLocalRacks());
+  const [scannedRackPopup, setScannedRackPopup] = useState<{ productName: string; code: string } | null>(null);
+  const rackPopupTimerRef = useRef<number | null>(null);
+
+  const showRackMapForProduct = useCallback((product: { id: string; name: string }, autoHideMs = 10000) => {
+    const code = rackState.assignments[product.id];
+    if (!code) return;
+    setScannedRackPopup({ productName: product.name, code });
+    if (rackPopupTimerRef.current) window.clearTimeout(rackPopupTimerRef.current);
+    if (autoHideMs > 0) {
+      rackPopupTimerRef.current = window.setTimeout(() => {
+        setScannedRackPopup(null);
+      }, autoHideMs);
+    }
+  }, [rackState.assignments]);
+
+  // Sinkronisasi posisi rak & denah secara real-time
+  useEffect(() => {
+    let active = true;
+    fetchRacksFromServer().then((st) => {
+      if (active) setRackState(st);
+    });
+    const socket = getSocket();
+    const onRacksUpdated = (payload: any) => {
+      if (payload?.config && payload?.assignments) {
+        saveLocalRacks(payload);
+        setRackState(payload);
+      }
+    };
+    socket.on('racks_updated', onRacksUpdated);
+    return () => {
+      active = false;
+      socket.off('racks_updated', onRacksUpdated);
+    };
+  }, []);
   const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
@@ -1481,6 +1523,13 @@ function App() {
     }
   };
 
+  const checkHasPackagingTier = (prod: any) => {
+    const hasBoxTier = Boolean(prod.boxCapacity && prod.boxCapacity > 1 && prod.boxPrice && prod.boxPrice > 0);
+    const hasMidTier = Boolean(prod.midCapacity && prod.midCapacity > 1 && prod.midPrice && prod.midPrice > 0);
+    const hasWholesaleTier = Boolean(prod.wholesalePrice && prod.wholesalePrice > 0 && prod.wholesalePrice !== prod.price);
+    return hasBoxTier || hasMidTier || hasWholesaleTier;
+  };
+
   const handleProductClick = (product: any, customQty: number = 1) => {
     // 1. Produk bervarian: tampilkan popup pilih varian dulu
     if (product.variants && product.variants.length > 0) {
@@ -1489,12 +1538,8 @@ function App() {
       return;
     }
 
-    // 2. Produk multi-tier (Dus / Renceng / Eceran): tampilkan dialog level kemasan HANYA jika ada kemasan bertingkat fisik (Dus isi > 1 atau Menengah isi > 1)
-    const hasBoxTier = Boolean(product.boxCapacity && product.boxCapacity > 1 && product.boxPrice && product.boxPrice > 0);
-    const hasMidTier = Boolean(product.midCapacity && product.midCapacity > 1 && product.midPrice && product.midPrice > 0);
-    const hasTier = hasBoxTier || hasMidTier;
-
-    if (hasTier) {
+    // 2. Produk multi-tier (Dus / Lusin / Renceng / Grosir / Eceran): tampilkan dialog level kemasan & harga
+    if (checkHasPackagingTier(product)) {
       setTierModalProduct({ product, customQty });
       return;
     }
@@ -1512,7 +1557,7 @@ function App() {
     }
     const { variants: _omit, ...base } = variantProduct;
     const qty = pendingVariantQty || 1;
-    proceedAdd({
+    const pickedProduct = {
       ...base,
       variantId: variant.id,
       variantName: variant.name,
@@ -1524,9 +1569,18 @@ function App() {
       img: variant.image ? getProductImage(variant.image) : base.img,
       availableStock: variant.availableStock,
       unit: variantProduct.unit || 'Pcs',
-    }, qty);
+    };
     setPendingVariantQty(1);
     setVariantProduct(null);
+
+    // Jika produk bervarian ini juga punya level kemasan (Dus / Lusin / Grosir / Eceran), tampilkan popup Pilih Level Kemasan & Harga!
+    if (checkHasPackagingTier(pickedProduct)) {
+      setTierModalProduct({ product: pickedProduct, customQty: qty });
+      sound.playScanSuccess();
+      return;
+    }
+
+    proceedAdd(pickedProduct, qty);
     sound.playScanSuccess();
     setToastNotice({
       type: 'success',
@@ -2743,6 +2797,26 @@ function App() {
                         </span>
                       )}
                       {product.type && <span className="tag">{product.type}</span>}
+                      {rackState.assignments[product.id] && (
+                        <span
+                          className="tag"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            showRackMapForProduct({ id: product.id, name: product.name }, 0);
+                          }}
+                          title={`Posisi Rak ${rackState.assignments[product.id]} — klik untuk lihat denah rak`}
+                          style={{
+                            backgroundColor: '#fef2f2',
+                            color: '#dc2626',
+                            border: '1px solid #fca5a5',
+                            fontFamily: 'monospace',
+                            fontWeight: 900,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          📍 {rackState.assignments[product.id]}
+                        </span>
+                      )}
                       <span 
                         className="tag" 
                         style={{ 
@@ -2901,6 +2975,20 @@ function App() {
                       <span style={{ marginLeft: '6px', fontSize: '10.5px', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0', padding: '1px 7px', borderRadius: '4px' }}>
                         ECER
                       </span>
+                    )}
+                    {rackState.assignments[item.id] && (
+                      <button
+                        type="button"
+                        onClick={() => showRackMapForProduct({ id: item.id, name: item.name }, 0)}
+                        title={`Posisi Rak ${rackState.assignments[item.id]} — klik untuk tampilkan gambar denah rak`}
+                        style={{
+                          marginLeft: '6px', fontSize: '10px', fontWeight: 900, fontFamily: 'monospace',
+                          backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fca5a5',
+                          padding: '1px 6px', borderRadius: '999px', cursor: 'pointer',
+                        }}
+                      >
+                        📍 {rackState.assignments[item.id]}
+                      </button>
                     )}
                   </div>
 
@@ -4172,7 +4260,7 @@ function App() {
 
       {/* VARIANT PICKER POPUP */}
       {variantProduct && (
-        <div className="modal-overlay" onClick={() => setVariantProduct(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
+        <div className="modal-overlay" onClick={() => setVariantProduct(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100050 }}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ backgroundColor: '#ffffff', borderRadius: '16px', padding: '20px', width: '420px', maxWidth: '94vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
               <h3 style={{ fontSize: '16px', fontWeight: 'bold', margin: 0, color: '#1f2937' }}>Pilih Varian</h3>
@@ -4279,7 +4367,7 @@ function App() {
         const modalWidth = activeCardsCount >= 4 ? '920px' : (activeCardsCount === 3 ? '760px' : '580px');
 
         return (
-          <div className="modal-overlay" onClick={() => setTierModalProduct(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
+          <div className="modal-overlay" onClick={() => setTierModalProduct(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100050 }}>
             <div className="modal-content tier-modal" onClick={(e) => e.stopPropagation()} style={{ backgroundColor: '#ffffff', borderRadius: '20px', padding: '24px', width: modalWidth, maxWidth: '95vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.3)', border: '1px solid #e2e8f0', overflowY: 'auto' }}>
               
               {/* Header Modal */}
@@ -5048,9 +5136,14 @@ function App() {
               sound.playScanError();
               return null;
             }
+            if (checkHasPackagingTier(matched)) {
+              setTierModalProduct({ product: matched, customQty: 1 });
+              sound.playScanSuccess();
+              return `${matched.name} (Pilih kemasan / harga)`;
+            }
             proceedAdd(matched, 1);
             sound.playScanSuccess();
-            return matched.name;
+            return rackState.assignments[matched.id] ? `${matched.name} [📍 ${rackState.assignments[matched.id]}]` : matched.name;
           }}
           onScan={(decodedText) => {
             const raw = decodedText.trim();
@@ -5082,9 +5175,14 @@ function App() {
                 sound.playScanError();
                 return null;
               }
+              if (checkHasPackagingTier(exactMatch)) {
+                setTierModalProduct({ product: exactMatch, customQty: multiplier });
+                sound.playScanSuccess();
+                return `${exactMatch.name} (Pilih kemasan / harga)`;
+              }
               proceedAdd(exactMatch, multiplier);
               sound.playScanSuccess();
-              return `${multiplier > 1 ? `${multiplier}x ` : ''}${exactMatch.name}`;
+              return `${multiplier > 1 ? `${multiplier}x ` : ''}${exactMatch.name}${rackState.assignments[exactMatch.id] ? ` [📍 ${rackState.assignments[exactMatch.id]}]` : ''}`;
             } else {
               sound.playScanError();
               setTimeout(() => {
@@ -5660,6 +5758,41 @@ function App() {
             </>
           );
         })(),
+        document.body
+      )}
+
+      {/* POPUP DENAH VISUAL POSISI RAK SAAT BARANG DI-SCAN / DIKLIK */}
+      {scannedRackPopup && createPortal(
+        <div
+          style={{
+            position: 'fixed', bottom: '14px', left: '14px', zIndex: 10080,
+            width: '440px', maxWidth: 'calc(100vw - 28px)',
+            background: '#ffffff', borderRadius: '14px', padding: '12px',
+            border: '2px solid #fca5a5',
+            boxShadow: '0 22px 45px -10px rgba(15, 23, 42, 0.35)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 900, color: '#0f172a' }}>
+              <MapPin size={15} color="#dc2626" />
+              <span>Denah Posisi Rak Item Terdeteksi</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setScannedRackPopup(null)}
+              style={{ border: 'none', background: '#f1f5f9', borderRadius: '6px', padding: '4px', cursor: 'pointer', color: '#475569' }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <RackVisualDiagram
+            config={rackState.config}
+            highlightedCode={scannedRackPopup.code}
+            assignments={rackState.assignments}
+            productName={scannedRackPopup.productName}
+            compact={true}
+          />
+        </div>,
         document.body
       )}
 
