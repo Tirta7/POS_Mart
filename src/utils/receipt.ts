@@ -11,6 +11,8 @@ export interface ReceiptOptions {
   taxEnabled?: boolean;
   taxRate?: number;
   doubleCopies?: boolean;
+  /** Mode Nota Preview (sementara, belum dibayar, tidak tercatat sebagai transaksi) */
+  isPreview?: boolean;
 }
 
 const esc = (s: string) =>
@@ -53,7 +55,8 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
   const printedAt = new Date().toLocaleString('id-ID');
   const totalQty = sale.items.reduce((s, i) => s + i.qty, 0);
   const isCash = sale.paymentMethod === 'TUNAI';
-  const noNota = sale.id.replace('INV-', '');
+  const isPreview = Boolean(opts.isPreview);
+  const noNota = isPreview ? sale.id : sale.id.replace('INV-', '');
   const customer = opts.customerName || 'Umum';
 
   // Header & footer dari Pengaturan > INVOICE (kosong = default)
@@ -137,11 +140,17 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
     .join(' • ');
 
   return `
+  ${isPreview ? `
+  <div class="preview-watermark" aria-hidden="true">
+    <span>NOTA PREVIEW</span>
+    <small>BELUM DIBAYAR</small>
+  </div>` : ''}
   ${logoHtml}
   <div class="center">
     <div class="store-name">${esc(storeTitle)}</div>
     ${storeSubtitleLines.map(l => `<div class="store-sub">${esc(l)}</div>`).join('')}
-    <div><span class="receipt-badge">${copyLabel ? `STRUK PEMBELIAN [${esc(copyLabel)}]` : 'STRUK PEMBELIAN'}</span></div>
+    <div><span class="receipt-badge${isPreview ? ' preview-badge' : ''}">${isPreview ? 'NOTA PREVIEW • SEMENTARA' : copyLabel ? `STRUK PEMBELIAN [${esc(copyLabel)}]` : 'STRUK PEMBELIAN'}</span></div>
+    ${isPreview ? `<div class="preview-sub-banner">*** BELUM DIBAYAR • BUKAN BUKTI SAH ***</div>` : ''}
   </div>
 
   <hr class="dash" />
@@ -173,6 +182,12 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
     <span class="gt-val">${rp(sale.total)}</span>
   </div>
 
+  ${isPreview ? `
+  <div class="preview-footer-box">
+    <div>STATUS: BELUM DIBAYAR (NOTA PREVIEW)</div>
+    <div style="font-weight:600;margin-top:2px;">BUKAN BUKTI PEMBAYARAN SAH</div>
+  </div>
+  ` : `
   <div class="sum-row"><span>Metode Bayar</span><span style="font-weight:700;">${esc(sale.paymentMethod || 'TUNAI')}</span></div>
   ${sale.paymentMethod === 'TEMPO' || (sale.paymentStatus && sale.paymentStatus !== 'PAID') ? `
   <div class="sum-row"><span>Status Pembayaran</span><span style="font-weight:700;color:${sale.paymentStatus === 'PAID' ? '#16a34a' : '#d97706'};">${sale.paymentStatus === 'PAID' ? 'LUNAS' : sale.paymentStatus === 'PARTIAL' ? 'CICILAN (SEBAGIAN)' : 'TEMPO (BELUM DIBAYAR)'}</span></div>
@@ -183,6 +198,7 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
   <div class="sum-row"><span>${isCash ? 'Tunai Diterima' : 'Dibayar'}</span><span>${rp(isCash ? (sale.tendered || sale.total) : sale.total)}</span></div>
   ${isCash ? `<div class="sum-row bold" style="font-size:11.5px;margin-top:1px;"><span>Kembalian</span><span style="font-weight:900;">${rp(sale.change || 0)}</span></div>` : ''}
   `}
+  `}
   ${cleanNoteText ? `
   <div class="dash"></div>
   <div style="font-size:10px;text-align:left;padding:4px 6px;background:#f8fafc;border-radius:4px;border:1px dashed #cbd5e1;line-height:1.35;color:#334155;margin:4px 0;">
@@ -192,8 +208,12 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
 
   <hr class="dash" />
 
+  ${isPreview ? `
+  <div class="center nota-code" style="margin:6px 0 2px;">*** PREVIEW • BELUM TERCATAT ***</div>
+  ` : `
   <div class="barcode-wrap">${barcodeSvg(sale.id)}</div>
   <div class="center nota-code">${esc(sale.id)}</div>
+  `}
 
   <hr class="dash" />
 
@@ -205,7 +225,7 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
 
 /** Bangun dokumen HTML struk (lebar kertas thermal 80mm). Dipakai untuk pratinjau & cetak. */
 export const buildReceiptHtml = (sale: SalesTransaction, opts: ReceiptOptions, copyLabel?: string): string => {
-  const isDouble = opts.doubleCopies ?? usePrinterStore.getState().printDoubleCopies;
+  const isDouble = opts.isPreview ? false : (opts.doubleCopies ?? usePrinterStore.getState().printDoubleCopies);
 
   const contentHtml = isDouble
     ? `
@@ -239,7 +259,63 @@ export const buildReceiptHtml = (sale: SalesTransaction, opts: ReceiptOptions, c
     print-color-adjust: exact !important;
   }
   .receipt-sheet {
+    position: relative;
+    overflow: hidden;
     padding: 4mm 4mm 6mm;
+  }
+  .preview-watermark {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 10;
+    transform: rotate(-32deg);
+    opacity: 0.16;
+    user-select: none;
+  }
+  .preview-watermark span {
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    color: #b91c1c;
+    border: 3px solid #b91c1c;
+    padding: 3px 10px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .preview-watermark small {
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    color: #b91c1c;
+    margin-top: 4px;
+    white-space: nowrap;
+  }
+  .preview-badge {
+    border: 1.5px solid #000 !important;
+    background: #fef3c7 !important;
+    color: #000 !important;
+    padding: 2px 8px !important;
+  }
+  .preview-sub-banner {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #b91c1c;
+    margin-top: 3px;
+  }
+  .preview-footer-box {
+    border: 1.5px dashed #000;
+    border-radius: 4px;
+    padding: 5px 6px;
+    margin: 5px 0;
+    text-align: center;
+    font-size: 9.5px;
+    font-weight: 800;
+    color: #000;
   }
   .receipt-page-break {
     page-break-after: always;

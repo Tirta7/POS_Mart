@@ -366,7 +366,7 @@ function App() {
   const [paymentPopupOpen, setPaymentPopupOpen] = useState(false);
 
   // Struk yang baru dicetak (pratinjau + cetak ulang)
-  const [receipt, setReceipt] = useState<{ sale: SalesTransaction; options: ReceiptOptions } | null>(null);
+  const [receipt, setReceipt] = useState<{ sale: SalesTransaction; options: ReceiptOptions; autoPrint?: boolean } | null>(null);
 
   // Camera Scanner State
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
@@ -1886,6 +1886,57 @@ function App() {
     }
   };
 
+  const handlePreviewReceipt = () => {
+    if (cart.length === 0) {
+      setToastNotice({ type: 'info', message: 'Keranjang masih kosong. Tambahkan minimal 1 produk untuk melihat Preview Nota.' });
+      return;
+    }
+    const previewId = `PREVIEW-#${orderCounter.toString().padStart(3, '0')}`;
+    const previewSale: SalesTransaction = {
+      id: previewId,
+      date: new Date().toISOString(),
+      subtotal,
+      discount: overallDiscount > 0 ? overallDiscount : 0,
+      shippingCost: shippingCost > 0 ? shippingCost : 0,
+      tax,
+      rounding,
+      total,
+      paymentMethod: 'BELUM DIBAYAR',
+      tendered: 0,
+      change: 0,
+      customerName: selectedCustomer?.name,
+      employeeId: currentUser?.id,
+      employeeName: currentUser?.name || 'Kasir',
+      items: cart.map((item) => ({
+        productId: item.id,
+        name: item.name,
+        variantId: item.variantId,
+        variantName: item.variantName,
+        qty: item.qty,
+        price: item.price,
+        originalPrice: item.originalPrice,
+        isCustomPrice: item.isCustomPrice,
+        customPriceNote: item.customPriceNote,
+        subtotal: Math.round(item.price * item.qty),
+        tierType: item.tierType,
+        tierUnit: item.tierUnit || item.unit,
+        tierMultiplier: item.tierMultiplier,
+      })),
+    };
+    setReceipt({
+      sale: previewSale,
+      autoPrint: false,
+      options: {
+        storeName: appName,
+        customerName: selectedCustomer?.name,
+        orderType,
+        taxEnabled,
+        taxRate,
+        isPreview: true,
+      },
+    });
+  };
+
   const handleHold = () => {
     if (cart.length === 0) return;
     const now = new Date();
@@ -2857,9 +2908,25 @@ function App() {
               </div>
             </div>
             <div className="order-actions">
-              <button className="icon-btn" onClick={() => {
+              <button className="icon-btn" title="Kosongkan Keranjang" onClick={() => {
                 setCart([]);
               }}><Trash2 size={16} /></button>
+              <button
+                type="button"
+                className="hold-btn"
+                onClick={handlePreviewReceipt}
+                disabled={cart.length === 0}
+                title="Preview & cetak nota sementara (dengan watermark NOTA PREVIEW, tanpa simpan transaksi)"
+                style={{
+                  opacity: cart.length === 0 ? 0.5 : 1,
+                  whiteSpace: 'nowrap',
+                  background: cart.length > 0 ? '#fffbeb' : undefined,
+                  borderColor: cart.length > 0 ? '#f59e0b' : undefined,
+                  color: cart.length > 0 ? '#b45309' : undefined,
+                }}
+              >
+                <Printer size={15} /> Preview
+              </button>
               <button className="hold-btn" onClick={handleHold} disabled={cart.length === 0} style={{ opacity: cart.length === 0 ? 0.5 : 1, whiteSpace: 'nowrap' }}><PauseCircle size={16} /> Hold<span className="hide-mobile"> [F5]</span></button>
             </div>
           </div>
@@ -3474,6 +3541,7 @@ function App() {
         <ReceiptModal
           sale={receipt.sale}
           options={receipt.options}
+          autoPrint={receipt.autoPrint ?? true}
           onClose={() => setReceipt(null)}
         />
       )}

@@ -404,8 +404,21 @@ export const buildReceiptEscPos = async (
   const builder = new EscPosBuilder(pWidth, false);
 
   const settings = useSettingsStore.getState();
+  const isPreview = Boolean(receiptOpts.isPreview);
   const headerRaw = (settings.invoiceHeader || '').trim() || defaultInvoiceHeader(receiptOpts.storeName || settings.appName || 'POS MART');
   const footerRaw = (settings.invoiceFooter || '').trim() || DEFAULT_INVOICE_FOOTER;
+
+  // 0a. Watermark Header jika mode Nota Preview (sementara / belum dibayar)
+  if (isPreview) {
+    builder
+      .divider('=')
+      .alignCenter()
+      .bold(true)
+      .textLine('*** NOTA PREVIEW / SEMENTARA ***')
+      .textLine('***      BELUM DIBAYAR       ***')
+      .bold(false)
+      .divider('=');
+  }
 
   // 0. Cetak Logo Toko jika tersedia (Raster Image GS v 0)
   if (settings.appLogo) {
@@ -429,7 +442,9 @@ export const buildReceiptEscPos = async (
     }
   }
   builder.bold(true);
-  if (printerOpts.copyLabel) {
+  if (isPreview) {
+    builder.textLine('[ NOTA PREVIEW - SEMENTARA ]');
+  } else if (printerOpts.copyLabel) {
     builder.textLine(`[ ${printerOpts.copyLabel} ]`);
   } else {
     builder.textLine('STRUK PEMBELIAN');
@@ -439,7 +454,7 @@ export const buildReceiptEscPos = async (
   // 2. Info Transaksi (Nota, Waktu, Kasir, Pelanggan)
   builder.divider('-');
   builder.alignLeft();
-  builder.twoColumns('No. Nota', sale.id.replace('INV-', ''));
+  builder.twoColumns('No. Nota', isPreview ? sale.id : sale.id.replace('INV-', ''));
   const dateFormatted = new Date(sale.date).toLocaleString('id-ID', {
     day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit'
@@ -526,26 +541,33 @@ export const buildReceiptEscPos = async (
   builder.doubleHeight(false).bold(false);
   builder.divider('=');
 
-  // 5. Pembayaran & Kembalian (Fix: non-tunai tidak menampilkan kembalian negatif)
-  const payMethod = (sale.paymentMethod || 'TUNAI').toUpperCase();
-  builder.twoColumns('Metode Bayar', payMethod);
-  const isCash = payMethod === 'TUNAI';
-  const isTempo = payMethod === 'TEMPO' || (sale.paymentStatus && sale.paymentStatus !== 'PAID');
-
-  if (isTempo) {
-    const paid = Number(sale.paidAmount || 0);
-    const remain = sale.remainingAmount != null ? Number(sale.remainingAmount) : Math.max(0, Number(sale.total || 0) - paid);
-    builder.twoColumns('Status', sale.paymentStatus === 'PARTIAL' ? 'CICILAN' : 'TEMPO');
-    if (paid > 0) builder.twoColumns('DP / Terbayar', fmtNum(paid));
-    builder.bold(true).twoColumns('Sisa Tagihan', fmtNum(remain)).bold(false);
-  } else if (isCash) {
-    const tendered = Number(sale.tendered || sale.total || 0);
-    const change = Math.max(0, sale.change != null ? Number(sale.change) : (tendered - Number(sale.total || 0)));
-    builder.twoColumns('Bayar (Tunai)', fmtNum(tendered));
-    builder.bold(true).twoColumns('Kembalian', fmtNum(change)).bold(false);
+  // 5. Pembayaran & Kembalian (atau Watermark Belum Dibayar untuk Nota Preview)
+  if (isPreview) {
+    builder.alignCenter().bold(true);
+    builder.textLine('STATUS: BELUM DIBAYAR (PREVIEW)');
+    builder.textLine('* BUKAN BUKTI PEMBAYARAN SAH *');
+    builder.bold(false).alignLeft();
   } else {
-    builder.twoColumns('Dibayar', fmtNum(sale.total));
-    builder.bold(true).twoColumns('Status', 'LUNAS').bold(false);
+    const payMethod = (sale.paymentMethod || 'TUNAI').toUpperCase();
+    builder.twoColumns('Metode Bayar', payMethod);
+    const isCash = payMethod === 'TUNAI';
+    const isTempo = payMethod === 'TEMPO' || (sale.paymentStatus && sale.paymentStatus !== 'PAID');
+
+    if (isTempo) {
+      const paid = Number(sale.paidAmount || 0);
+      const remain = sale.remainingAmount != null ? Number(sale.remainingAmount) : Math.max(0, Number(sale.total || 0) - paid);
+      builder.twoColumns('Status', sale.paymentStatus === 'PARTIAL' ? 'CICILAN' : 'TEMPO');
+      if (paid > 0) builder.twoColumns('DP / Terbayar', fmtNum(paid));
+      builder.bold(true).twoColumns('Sisa Tagihan', fmtNum(remain)).bold(false);
+    } else if (isCash) {
+      const tendered = Number(sale.tendered || sale.total || 0);
+      const change = Math.max(0, sale.change != null ? Number(sale.change) : (tendered - Number(sale.total || 0)));
+      builder.twoColumns('Bayar (Tunai)', fmtNum(tendered));
+      builder.bold(true).twoColumns('Kembalian', fmtNum(change)).bold(false);
+    } else {
+      builder.twoColumns('Dibayar', fmtNum(sale.total));
+      builder.bold(true).twoColumns('Status', 'LUNAS').bold(false);
+    }
   }
 
   if (sale.notes) {
@@ -571,6 +593,9 @@ export const buildReceiptEscPos = async (
   builder.alignCenter();
   for (const line of footerLines) {
     builder.wrappedLines(line);
+  }
+  if (isPreview) {
+    builder.bold(true).textLine('=== AKHIR NOTA PREVIEW ===').bold(false);
   }
 
   // 7. Selesai & Potong Kertas

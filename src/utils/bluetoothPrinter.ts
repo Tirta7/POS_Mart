@@ -770,7 +770,7 @@ export async function printReceiptViaBluetooth(
   }
 
   const paperWidth = getSavedPaperSize() === 80 ? '80mm' : '58mm';
-  const isDouble = Boolean(printerOptions?.printDoubleCopies);
+  const isDouble = receiptOptions.isPreview ? false : Boolean(printerOptions?.printDoubleCopies);
   const copies = isDouble ? 2 : 1;
 
   for (let c = 0; c < copies; c++) {

@@ -27,8 +27,10 @@ const ReceiptModal: React.FC<Props> = ({
   defaultFormat,
   onClose
 }) => {
+  const isPreview = Boolean(options.isPreview);
+
   // Format dokumen: 'thermal' (58/80mm) atau 'a4' (Faktur Distributor Resmi)
-  const initialFormat = defaultFormat || (localStorage.getItem('pos_default_print_format') === 'a4' ? 'a4' : 'thermal');
+  const initialFormat = isPreview ? 'thermal' : (defaultFormat || (localStorage.getItem('pos_default_print_format') === 'a4' ? 'a4' : 'thermal'));
   const [printFormat, setPrintFormat] = useState<'thermal' | 'a4'>(initialFormat);
 
   // Parameter tambahan untuk Faktur Distributor A4
@@ -70,9 +72,9 @@ const ReceiptModal: React.FC<Props> = ({
   const [isBtPrinting, setIsBtPrinting] = useState(false);
   const [btSuccess, setBtSuccess] = useState(false);
 
-  // Auto-print saat pertama kali render (hanya jika mode thermal)
+  // Auto-print saat pertama kali render (hanya jika mode thermal dan BUKAN mode preview)
   useEffect(() => {
-    if (autoPrint && !printed.current) {
+    if (autoPrint && !isPreview && !printed.current) {
       printed.current = true;
       if (printFormat === 'thermal') {
         if ((isConnected || isLocked) && autoPrintOnCheckout) {
@@ -148,12 +150,18 @@ const ReceiptModal: React.FC<Props> = ({
         }}
       >
         {/* HEADER MODAL */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid #e5e7eb' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid #e5e7eb', background: isPreview ? '#fffbeb' : 'white' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <CheckCircle2 size={24} color="#16a34a" />
+            {isPreview ? <AlertCircle size={24} color="#d97706" /> : <CheckCircle2 size={24} color="#16a34a" />}
             <div>
-              <div style={{ fontWeight: 800, fontSize: '16px', lineHeight: 1.2, color: '#0f172a' }}>{title}</div>
-              <div style={{ fontSize: '12px', color: '#64748b' }}>No. Faktur: <strong>{sale.id}</strong></div>
+              <div style={{ fontWeight: 800, fontSize: '16px', lineHeight: 1.2, color: isPreview ? '#92400e' : '#0f172a' }}>
+                {isPreview ? 'Preview Nota (Sementara)' : title}
+              </div>
+              <div style={{ fontSize: '12px', color: isPreview ? '#b45309' : '#64748b' }}>
+                {isPreview
+                  ? 'Mode Preview • Tidak tersimpan sebagai transaksi & tidak memotong stok'
+                  : <>No. Faktur: <strong>{sale.id}</strong></>}
+              </div>
             </div>
           </div>
           <button
@@ -164,6 +172,14 @@ const ReceiptModal: React.FC<Props> = ({
             <X size={22} />
           </button>
         </div>
+
+        {/* BANNER INFO WATERMARK PREVIEW */}
+        {isPreview && (
+          <div style={{ background: '#fef3c7', borderBottom: '1px solid #fde68a', padding: '8px 16px', fontSize: '11.5px', color: '#92400e', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Receipt size={15} color="#d97706" style={{ flexShrink: 0 }} />
+            <span>Hasil cetak akan memuat watermark <strong>NOTA PREVIEW / BELUM DIBAYAR</strong> (1 lembar). Keranjang tidak akan terhapus.</span>
+          </div>
+        )}
 
         {/* TABS PEMILIH FORMAT KERTAS: THERMAL VS A4 DISTRIBUTOR */}
         <div style={{ background: '#f8fafc', padding: '8px 16px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
@@ -422,7 +438,9 @@ const ReceiptModal: React.FC<Props> = ({
                     {isBtPrinting ? <RefreshCw size={16} className="spin" /> : <BluetoothConnected size={17} />}
                     <span>
                       {isBtPrinting
-                        ? (printDoubleCopies ? 'Mencetak Lembar 1 & 2...' : 'Mencetak Bluetooth...')
+                        ? (isPreview ? 'Mencetak Preview...' : printDoubleCopies ? 'Mencetak Lembar 1 & 2...' : 'Mencetak Bluetooth...')
+                        : isPreview
+                        ? `CETAK PREVIEW BT (${paperWidth})`
                         : (printDoubleCopies ? `CETAK BLUETOOTH (2x • ${paperWidth})` : `CETAK BLUETOOTH (${paperWidth})`)}
                     </span>
                   </button>
