@@ -38,7 +38,21 @@ export const recordStockMutation = (
   const inv = useInventoryStore.getState();
   const user = useAuthStore.getState().currentUser;
 
-  const items = valid.map(l => {
+  // Gabungkan baris dengan productId + variantId yang sama agar tidak pernah ditolak server ("barang sama muncul dua kali")
+  const mergedMap = new Map<string, MutationLine>();
+  for (const l of valid) {
+    const key = `${l.productId}::${l.variantId || ''}`;
+    const prev = mergedMap.get(key);
+    if (prev) {
+      prev.qty = Number((prev.qty + l.qty).toFixed(3));
+    } else {
+      mergedMap.set(key, { ...l });
+    }
+  }
+  const mergedLines = Array.from(mergedMap.values()).filter(l => l.qty !== 0);
+  if (mergedLines.length === 0) return undefined;
+
+  const items = mergedLines.map(l => {
     const product = inv.products.find(p => p.id === l.productId);
     const price = l.purchasePrice ?? product?.purchasePrice ?? 0;
     return {
