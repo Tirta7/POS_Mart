@@ -69,6 +69,12 @@ import {
   saveLocalRacks,
   type RackState,
 } from './utils/racks';
+import {
+  loadLocalBoxUnits,
+  fetchBoxUnitsFromServer,
+  saveLocalBoxUnits,
+  getBoxUnitLabel,
+} from './utils/boxUnits';
 import { RackVisualDiagram } from './components/RackVisualDiagram';
 
 /** Tanggal & jam real-time (mengikuti jam perangkat), diperbarui tiap detik. */
@@ -195,6 +201,7 @@ function App() {
   const { heldOrders, holdOrder, removeHeldOrder } = useHoldStore();
   const [paymentMethod, setPaymentMethod] = useState('TUNAI');
   const [rackState, setRackState] = useState<RackState>(() => loadLocalRacks());
+  const [boxUnitsMap, setBoxUnitsMap] = useState<Record<string, string>>(() => loadLocalBoxUnits());
   const [scannedRackPopup, setScannedRackPopup] = useState<{ productName: string; code: string } | null>(null);
   const rackPopupTimerRef = useRef<number | null>(null);
 
@@ -216,6 +223,9 @@ function App() {
     fetchRacksFromServer().then((st) => {
       if (active) setRackState(st);
     });
+    fetchBoxUnitsFromServer().then((bu) => {
+      if (active) setBoxUnitsMap(bu);
+    });
     const socket = getSocket();
     const onRacksUpdated = (payload: any) => {
       if (payload?.config && payload?.assignments) {
@@ -223,10 +233,18 @@ function App() {
         setRackState(payload);
       }
     };
+    const onBoxUnitsUpdated = (payload: any) => {
+      if (payload?.boxUnits && typeof payload.boxUnits === 'object') {
+        saveLocalBoxUnits(payload.boxUnits);
+        setBoxUnitsMap(payload.boxUnits);
+      }
+    };
     socket.on('racks_updated', onRacksUpdated);
+    socket.on('box_units_updated', onBoxUnitsUpdated);
     return () => {
       active = false;
       socket.off('racks_updated', onRacksUpdated);
+      socket.off('box_units_updated', onBoxUnitsUpdated);
     };
   }, []);
   const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
@@ -2958,7 +2976,7 @@ function App() {
                     )}
                     {item.tierType === 'BOX' && (
                       <span style={{ marginLeft: '6px', fontSize: '10.5px', fontWeight: 800, backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', padding: '1px 7px', borderRadius: '4px' }}>
-                        DUS ({item.tierMultiplier} pcs)
+                        {getBoxUnitLabel(item, boxUnitsMap).toUpperCase()} ({item.tierMultiplier} {item.unit || 'pcs'})
                       </span>
                     )}
                     {item.tierType === 'MID' && (
@@ -4344,6 +4362,7 @@ function App() {
         const minWholesaleQtyVal = Number(p.minWholesaleQty) || 1;
 
         // Box: hanya valid jika kapasitasnya > 1
+        const boxUnitLabel = getBoxUnitLabel(p, boxUnitsMap);
         const hasBox = Boolean(p.boxCapacity && p.boxCapacity > 1 && (p.boxPrice > 0 || p.boxBarcode));
         const boxCap = hasBox ? p.boxCapacity : 1;
         const boxP = hasBox ? (p.boxPrice && p.boxPrice > 0 ? p.boxPrice : (retailP * boxCap)) : 0;
@@ -4394,7 +4413,7 @@ function App() {
                     {hasBox && (
                       <>
                         <span>•</span>
-                        <span>Setara <strong>{boxStock} Dus</strong></span>
+                        <span>Setara <strong>{boxStock} {boxUnitLabel}</strong></span>
                       </>
                     )}
                   </div>
@@ -4418,7 +4437,7 @@ function App() {
                     onClick={() => {
                       if (boxStock <= 0) {
                         sound.playScanError();
-                        alert('Stok fisik tidak mencukupi untuk 1 Dus!');
+                        alert(`Stok fisik tidak mencukupi untuk 1 ${boxUnitLabel}!`);
                         return;
                       }
                       addTierToCart(p, 'BOX', q);
@@ -4444,10 +4463,10 @@ function App() {
                       <div className="tier-card-info">
                         <div className="tier-card-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#fef3c7', color: '#92400e', padding: '2px 8px', borderRadius: '6px', fontSize: '10.5px', fontWeight: 800, width: 'fit-content', marginBottom: '8px', whiteSpace: 'nowrap' }}>
                           <Package size={12} />
-                          DUS / KARTON
+                          {boxUnitLabel.toUpperCase()}
                         </div>
                         <div className="tier-card-title" style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>
-                          Kemasan Dus
+                          Kemasan {boxUnitLabel}
                         </div>
                         <div className="tier-card-sub" style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
                           Isi: <strong>{boxCap} {retailUnit}</strong>
@@ -4455,7 +4474,7 @@ function App() {
                       </div>
                       
                       <div className="tier-card-pricing">
-                        <div className="tier-card-price-label" style={{ fontSize: '10.5px', color: '#92400e', fontWeight: 700 }}>Harga Jual / Dus:</div>
+                        <div className="tier-card-price-label" style={{ fontSize: '10.5px', color: '#92400e', fontWeight: 700 }}>Harga Jual / {boxUnitLabel}:</div>
                         <div className="tier-card-price" style={{ fontSize: '16px', fontWeight: 900, color: '#b45309', whiteSpace: 'nowrap' }}>
                           {formatIDR(boxP)}
                         </div>
@@ -4473,7 +4492,7 @@ function App() {
 
                     <div className="tier-card-footer" style={{ borderTop: '1px dashed #fde68a' }}>
                       <span className="tier-card-stock" style={{ fontSize: '11px', fontWeight: 700, color: boxStock > 0 ? '#16a34a' : '#dc2626' }}>
-                        Tersedia: {boxStock} Dus
+                        Tersedia: {boxStock} {boxUnitLabel}
                       </span>
 
                       <button
@@ -4495,7 +4514,7 @@ function App() {
                           whiteSpace: 'nowrap'
                         }}
                       >
-                        <Check size={14} /> Beli Dus
+                        <Check size={14} /> Beli {boxUnitLabel}
                       </button>
                     </div>
                   </div>

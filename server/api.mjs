@@ -2653,6 +2653,62 @@ async function saveTenantDraftArray(tenantId, key, list) {
 }
 
 // =========================================================================
+// LABEL SATUAN KEMASAN BESAR FLEKSIBEL (Dus / Slop / Bal / Karung / Pack / dll.)
+// Disimpan di prisma.draft key 'product_box_units' (otomatis ikut Backup Penuh)
+// =========================================================================
+async function loadTenantBoxUnits(tenantId) {
+  try {
+    const row = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'product_box_units' } },
+    });
+    if (!row || !row.value) return {};
+    const parsed = JSON.parse(row.value);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+app.get('/api/saas/products/box-units', async (req, res) => {
+  try {
+    const boxUnits = await loadTenantBoxUnits(req.tenantId);
+    res.json({ boxUnits });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/products/box-units', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const updates = req.body?.updates;
+    if (!updates || typeof updates !== 'object') {
+      return res.status(400).json({ error: 'Payload updates wajib berupa objek.' });
+    }
+    const current = await loadTenantBoxUnits(tenantId);
+    const next = { ...current };
+    for (const [pid, label] of Object.entries(updates)) {
+      const cleaned = label ? String(label).trim() : '';
+      if (!cleaned || cleaned.toLowerCase() === 'dus') {
+        delete next[pid];
+      } else {
+        next[pid] = cleaned;
+      }
+    }
+    await prisma.draft.upsert({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'product_box_units' } },
+      update: { value: JSON.stringify(next) },
+      create: { tenant_id: tenantId, key: 'product_box_units', value: JSON.stringify(next) },
+    });
+    const io = getIo();
+    if (io) io.to(tenantId).emit('box_units_updated', { boxUnits: next });
+    res.json({ success: true, boxUnits: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =========================================================================
 // POSISI RAK & DENAH LOKASI BARANG (Disimpan di prisma.draft key 'rack_locations')
 // =========================================================================
 const DEFAULT_RACK_CONFIG = {

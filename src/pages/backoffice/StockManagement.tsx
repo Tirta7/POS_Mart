@@ -16,6 +16,14 @@ import {
   type RackState,
 } from '../../utils/racks';
 import {
+  BOX_UNIT_PRESETS,
+  loadLocalBoxUnits,
+  fetchBoxUnitsFromServer,
+  saveLocalBoxUnits,
+  saveBoxUnitsOnServer,
+  getBoxUnitLabel,
+} from '../../utils/boxUnits';
+import {
   loadLocalBundles,
   fetchBundlesFromServer,
   saveLocalBundles,
@@ -73,6 +81,8 @@ const StockManagement: React.FC = () => {
   const [shelfLabelInitIds, setShelfLabelInitIds] = useState<string[] | undefined>(undefined);
   const [isOpnameOpen, setIsOpnameOpen] = useState(false);
   const [rackState, setRackState] = useState<RackState>(() => loadLocalRacks());
+  const [boxUnitsMap, setBoxUnitsMap] = useState<Record<string, string>>(() => loadLocalBoxUnits());
+  const [boxUnitName, setBoxUnitName] = useState<string>('Dus');
   const [isRackManagerOpen, setIsRackManagerOpen] = useState(false);
   const [rackLocatorTarget, setRackLocatorTarget] = useState<{ productName: string; code: string } | null>(null);
   const [expiryMap, setExpiryMap] = useState<Record<string, string>>({});
@@ -90,6 +100,7 @@ const StockManagement: React.FC = () => {
     fetchBundlesFromServer().then(setBundles);
     fetchVisionProfilesFromServer().then(res => setVisionProfiles(res.profiles));
     fetchRacksFromServer().then(setRackState);
+    fetchBoxUnitsFromServer().then(setBoxUnitsMap);
     const sockRacks = getSocket();
     const onRacksUpdated = (payload: any) => {
       if (payload?.config && payload?.assignments) {
@@ -97,7 +108,14 @@ const StockManagement: React.FC = () => {
         setRackState(payload);
       }
     };
+    const onBoxUnitsUpdated = (payload: any) => {
+      if (payload?.boxUnits && typeof payload.boxUnits === 'object') {
+        saveLocalBoxUnits(payload.boxUnits);
+        setBoxUnitsMap(payload.boxUnits);
+      }
+    };
     sockRacks.on('racks_updated', onRacksUpdated);
+    sockRacks.on('box_units_updated', onBoxUnitsUpdated);
     fetch('/api/saas/products/expiry', { headers: { 'x-tenant-id': 'TID-DEMO-123' } })
       .then(r => (r.ok ? r.json() : null))
       .then(d => { if (d?.expiryMap && typeof d.expiryMap === 'object') setExpiryMap(d.expiryMap); })
@@ -331,6 +349,7 @@ const StockManagement: React.FC = () => {
     setIsVariantEnabled(false);
     setBoxBarcode('');
     setBoxCapacity(40);
+    setBoxUnitName('Dus');
     setBoxPrice('');
     setBoxQty('');
     setHasMidTier(false);
@@ -593,6 +612,10 @@ const StockManagement: React.FC = () => {
             updatedAt: new Date().toISOString(),
           }).then(setVisionProfiles);
         }
+
+        // Simpan label satuan kemasan besar fleksibel (Dus / Slop / Bal / Karung / dll.)
+        const cleanBoxUnit = (boxUnitName || 'Dus').trim();
+        saveBoxUnitsOnServer({ [original.id]: cleanBoxUnit }).then(setBoxUnitsMap);
 
         // Simpan tanggal kadaluarsa (opsional) ke database
         if (expiryDate !== (expiryMap[original.id] || '')) {
@@ -1074,6 +1097,7 @@ const StockManagement: React.FC = () => {
     setBoxBarcode(p.boxBarcode || p.barcode || p.id || '');
     setRetailBarcode(p.retailBarcode || '');
     setBoxCapacity(p.boxCapacity || 40);
+    setBoxUnitName(getBoxUnitLabel(p, boxUnitsMap));
     setBoxPrice(p.boxPrice !== undefined && p.boxPrice !== null && Number(p.boxPrice) > 0 ? p.boxPrice : '');
     const isMidActive = Boolean(
       (Number(p.midPrice) > 0 && Number(p.midCapacity) > 1) ||
@@ -2163,6 +2187,7 @@ const StockManagement: React.FC = () => {
                       );
 
                       // Box Conversion for Stock
+                      const boxLabel = getBoxUnitLabel(p, boxUnitsMap);
                       const fullBoxes = boxCap > 1 ? Math.floor(stockVal / boxCap) : 0;
                       const remainderPcs = boxCap > 1 ? (stockVal % boxCap) : 0;
 
@@ -2484,7 +2509,7 @@ const StockManagement: React.FC = () => {
                               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', marginTop: '1px' }}>
                                 {boxCap > 1 && (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '9.5px', fontWeight: 700, color: '#92400e', background: '#fef3c7', border: '1px solid #fde68a', padding: '1px 5px', borderRadius: '4px' }}>
-                                    📦 1 Dus = {boxCap} {unit}
+                                    📦 1 {boxLabel} = {boxCap} {unit}
                                   </span>
                                 )}
                                 {hasMid && (
@@ -2567,11 +2592,11 @@ const StockManagement: React.FC = () => {
                               ) : boxCap > 1 && (
                                 <span style={{ fontSize: '10px', fontWeight: 700, color: stockVal <= 0 ? '#dc2626' : '#64748b' }}>
                                   {fullBoxes > 0 ? (
-                                    <>📦 {fullBoxes} Dus {remainderPcs > 0 ? `+ ${remainderPcs} ${unit}` : '(Pas)'}</>
+                                    <>📦 {fullBoxes} {boxLabel} {remainderPcs > 0 ? `+ ${remainderPcs} ${unit}` : '(Pas)'}</>
                                   ) : stockVal > 0 ? (
-                                    <>&lt; 1 Dus ({stockVal} {unit})</>
+                                    <>&lt; 1 {boxLabel} ({stockVal} {unit})</>
                                   ) : (
-                                    <>0 Dus</>
+                                    <>0 {boxLabel}</>
                                   )}
                                 </span>
                               )}
@@ -2585,7 +2610,7 @@ const StockManagement: React.FC = () => {
                                 <>
                                   <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a' }}>
                                     {formatIDR(boxCost)}
-                                    <span style={{ fontSize: '10px', fontWeight: 600, color: '#92400e' }}> /Dus</span>
+                                    <span style={{ fontSize: '10px', fontWeight: 600, color: '#92400e' }}> /{boxLabel}</span>
                                   </span>
                                   <span style={{ fontSize: '10px', fontWeight: 600, color: '#64748b' }}>
                                     ({formatIDR(cost)} /{unit})
@@ -3943,17 +3968,60 @@ const StockManagement: React.FC = () => {
                 </div>
               )}
 
-              {/* SECTION: PENGATURAN ISI DUS & STOK FISIK */}
+              {/* SECTION: PENGATURAN ISI KEMASAN BESAR & STOK FISIK */}
               <div className="ios-section-header" style={{ marginTop: '20px' }}>
-                <span>PENGATURAN ISI DUS &amp; STOK FISIK</span>
-                <span className="ios-hint-gray">Konversi Dus ke Eceran</span>
+                <span>PENGATURAN ISI {(boxUnitName || 'Dus').toUpperCase()} &amp; STOK FISIK</span>
+                <span className="ios-hint-gray">Konversi {boxUnitName || 'Dus'} ke Eceran</span>
               </div>
               <div className="ios-group">
-                {/* Isi 1 Dus & Satuan Eceran */}
+                {/* Pilihan Nama Satuan Kemasan Besar (Fleksibel: Dus / Slop / Bal / Karung / Pack / dll.) */}
+                <div className="ios-row-vert" style={{ padding: '10px 16px', background: '#fffbeb', borderBottom: '1px solid #fde68a' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <label style={{ fontSize: '12.5px', fontWeight: 800, color: '#92400e' }}>Satuan Kemasan Besar / Beli</label>
+                    <span style={{ fontSize: '11px', color: '#b45309', fontWeight: 800, background: '#fef3c7', border: '1px solid #fcd34d', padding: '1px 8px', borderRadius: '6px' }}>
+                      Aktif: {boxUnitName || 'Dus'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '6px' }}>
+                    {BOX_UNIT_PRESETS.slice(0, 7).map((bu) => {
+                      const active = (boxUnitName || 'Dus').toLowerCase() === bu.toLowerCase();
+                      return (
+                        <button
+                          key={bu}
+                          type="button"
+                          onClick={() => setBoxUnitName(bu)}
+                          style={{
+                            padding: '4px 9px', borderRadius: '7px', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer',
+                            border: active ? '1.5px solid #d97706' : '1px solid #fcd34d',
+                            background: active ? '#d97706' : '#ffffff',
+                            color: active ? '#ffffff' : '#92400e',
+                          }}
+                        >
+                          {bu}
+                        </button>
+                      );
+                    })}
+                    <input
+                      type="text"
+                      value={boxUnitName}
+                      onChange={(e) => setBoxUnitName(e.target.value)}
+                      placeholder="Atau ketik..."
+                      style={{
+                        width: '92px', height: '27px', borderRadius: '7px', border: '1px solid #fcd34d',
+                        padding: '0 8px', fontSize: '11.5px', fontWeight: 700, color: '#92400e', background: '#ffffff',
+                      }}
+                    />
+                  </div>
+                  <div style={{ fontSize: '10.5px', color: '#a16207' }}>
+                    Contoh: Untuk rokok yang dibeli per slop pilih <strong>Slop</strong>; beras pilih <strong>Karung/Sak</strong>; snack pilih <strong>Bal</strong>.
+                  </div>
+                </div>
+
+                {/* Isi 1 Kemasan Besar & Satuan Eceran */}
                 <div className="ios-row-horiz">
                   <div>
-                    <label>Isi Produk per 1 Dus / Karton</label>
-                    <div className="ios-sublabel">Jumlah satuan terkecil dalam 1 kardus</div>
+                    <label>Isi Produk per 1 {boxUnitName || 'Dus'}</label>
+                    <div className="ios-sublabel">Jumlah satuan terkecil dalam 1 {(boxUnitName || 'Dus').toLowerCase()}</div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <input
@@ -4050,11 +4118,11 @@ const StockManagement: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Input Jumlah Dus Masuk & Kalkulasi Total Stok */}
+                {/* Input Jumlah Kemasan Besar Masuk & Kalkulasi Total Stok */}
                 <div className="ios-row-horiz" style={{ background: '#f8fafc' }}>
                   <div>
-                    <label>Jumlah Dus yang Diterima (Masuk)</label>
-                    <div className="ios-sublabel">Berapa dus kardus fisik masuk</div>
+                    <label>Jumlah {boxUnitName || 'Dus'} yang Diterima (Masuk)</label>
+                    <div className="ios-sublabel">Berapa {(boxUnitName || 'Dus').toLowerCase()} fisik masuk</div>
                   </div>
                   <div className="ios-stepper">
                     <button 
