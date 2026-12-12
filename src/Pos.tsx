@@ -1624,22 +1624,37 @@ function App() {
 
     const q = code.toLowerCase();
 
-    // 0. MULTI-TIER BARCODES: Auto-deteksi barcode Dus, Kemasan Menengah (Renceng/Lusin), atau Eceran
-    const matchedBoxProduct = PRODUCTS.find(p => p.boxBarcode && p.boxBarcode.toLowerCase() === q);
-    if (matchedBoxProduct) {
-      addTierToCart(matchedBoxProduct, 'BOX', multiplier);
-      return;
-    }
-
-    const matchedMidProduct = PRODUCTS.find(p => p.midBarcode && p.midBarcode.toLowerCase() === q);
-    if (matchedMidProduct) {
-      addTierToCart(matchedMidProduct, 'MID', multiplier);
-      return;
-    }
-
-    const matchedRetailProduct = PRODUCTS.find(p => p.retailBarcode && p.retailBarcode.toLowerCase() === q);
-    if (matchedRetailProduct) {
-      addTierToCart(matchedRetailProduct, 'RETAIL', multiplier);
+    // 0. MULTI-TIER BARCODES: Cari produk berdasarkan barcode Dus, Kemasan Menengah, atau Eceran
+    // Jika produk punya pilihan kemasan/harga (Dus/Menengah/Grosir), tampilkan popup Pilih Level Kemasan & Harga dulu (sama seperti klik manual).
+    const matchedTierBarcodeProduct = PRODUCTS.find(
+      (p) =>
+        (p.boxBarcode && p.boxBarcode.toLowerCase() === q) ||
+        (p.midBarcode && p.midBarcode.toLowerCase() === q) ||
+        (p.retailBarcode && p.retailBarcode.toLowerCase() === q)
+    );
+    if (matchedTierBarcodeProduct) {
+      if (matchedTierBarcodeProduct.variants && matchedTierBarcodeProduct.variants.length > 0) {
+        setPendingVariantQty(multiplier);
+        setVariantProduct(matchedTierBarcodeProduct);
+        sound.playScanSuccess();
+        return;
+      }
+      if (matchedTierBarcodeProduct.availableStock <= 0) {
+        sound.playScanError();
+        alert(`Stok produk "${matchedTierBarcodeProduct.name}" habis!`);
+        return;
+      }
+      if (checkHasPackagingTier(matchedTierBarcodeProduct)) {
+        setTierModalProduct({ product: matchedTierBarcodeProduct, customQty: multiplier });
+        sound.playScanSuccess();
+        return;
+      }
+      proceedAdd(matchedTierBarcodeProduct, multiplier);
+      sound.playScanSuccess();
+      setToastNotice({
+        type: 'success',
+        message: `${multiplier > 1 ? `${multiplier}x ` : ''}${matchedTierBarcodeProduct.name} masuk keranjang`
+      });
       return;
     }
 
@@ -1727,11 +1742,7 @@ function App() {
           return;
         }
 
-        const hasBoxTier = Boolean(matchedProduct.boxCapacity && matchedProduct.boxCapacity > 1 && matchedProduct.boxPrice && matchedProduct.boxPrice > 0);
-        const hasMidTier = Boolean(matchedProduct.midCapacity && matchedProduct.midCapacity > 1 && matchedProduct.midPrice && matchedProduct.midPrice > 0);
-        const hasTier = hasBoxTier || hasMidTier;
-
-        if (hasTier) {
+        if (checkHasPackagingTier(matchedProduct)) {
           setTierModalProduct({ product: matchedProduct, customQty: multiplier });
           sound.playScanSuccess();
           return;
@@ -5197,6 +5208,9 @@ function App() {
             const q = code.toLowerCase();
             const exactMatch = PRODUCTS.find(p => 
               (p.barcode && p.barcode.toLowerCase() === q) || 
+              (p.boxBarcode && p.boxBarcode.toLowerCase() === q) ||
+              (p.midBarcode && p.midBarcode.toLowerCase() === q) ||
+              (p.retailBarcode && p.retailBarcode.toLowerCase() === q) ||
               (p.sku && p.sku.toLowerCase() === q) || 
               p.id.toLowerCase() === q
             );
