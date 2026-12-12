@@ -18,6 +18,7 @@ import { useHoldStore } from './store/useHoldStore';
 import { useSalesStore } from './store/useSalesStore';
 import { useAuthStore } from './store/useAuthStore';
 import { usePrinterStore } from './store/usePrinterStore';
+import { tryAutoReconnectBluetooth } from './utils/bluetoothPrinter';
 import BarcodeScannerCamera from './components/BarcodeScannerCamera';
 import { sendSaleNotification } from './utils/pushNotification';
 import ReceiptModal from './components/ReceiptModal';
@@ -102,15 +103,14 @@ function App() {
     navigate('/login');
   };
 
-  // State & kontrol Printer Kasir
+  // State & kontrol Printer Kasir (Mode Standby)
   const {
     isConnected: isPrinterConnected,
     isConnecting: isPrinterConnecting,
+    isLocked: isPrinterLocked,
     deviceName: printerDeviceName,
-    deviceId: printerDeviceId,
     paperWidth: printerPaperWidth,
     reconnectSavedDevice,
-    connect: connectPrinter,
     disconnect: disconnectPrinter,
     testPrint: testPrintPrinter,
     disconnectAlert,
@@ -156,18 +156,17 @@ function App() {
     }
   }, [disconnectAlert]);
 
-  // Auto-reconnect printer kasir saat halaman POS dibuka / direfresh
+  // Auto-reconnect printer kasir (Mode Standby) saat halaman POS dibuka / direfresh
   useEffect(() => {
     const autoRec = localStorage.getItem('pos_printer_autoreconnect') !== 'false';
-    const savedName = localStorage.getItem('pos_printer_device_name');
-    const savedId = localStorage.getItem('pos_printer_device_id');
-    if ((savedName || savedId) && autoRec && !isPrinterConnected) {
-      reconnectSavedDevice(true);
+    if (!autoRec) return;
+    if (!usePrinterStore.getState().isConnected && usePrinterStore.getState().isLocked) {
+      void tryAutoReconnectBluetooth({ silent: true, allowPicker: false });
       const timer = setTimeout(() => {
-        if (!usePrinterStore.getState().isConnected) {
-          reconnectSavedDevice(true);
+        if (!usePrinterStore.getState().isConnected && usePrinterStore.getState().isLocked) {
+          void tryAutoReconnectBluetooth({ silent: true, allowPicker: false });
         }
-      }, 1600);
+      }, 1500);
       return () => clearTimeout(timer);
     }
   }, []);
@@ -2219,138 +2218,88 @@ function App() {
             <Ticket size={16} /> Total Transaksi: <strong>{todayTxCount} Nota</strong>
           </div>
 
-          {/* NOTE PEMBERITAHUAN PRINTER KASIR (INTERAKTIF & REAL-TIME) */}
+          {/* INDIKATOR STATUS SINGKAT PRINTER BT STANDBY (Hanya muncul jika printer sudah di-lock di Settings) */}
+          {isPrinterLocked && (
           <div className="relative" ref={printerMenuRef} style={{ position: 'relative' }}>
             {isPrinterConnected ? (
-              // 1. TERHUBUNG (HIJAU)
-              <div
+              // 1. STANDBY TERHUBUNG (HIJAU)
+              <button
+                type="button"
                 onClick={() => setPrinterMenuOpen(!printerMenuOpen)}
-                className="flex items-center gap-2 cursor-pointer select-none"
+                className="flex items-center gap-1.5 cursor-pointer select-none"
                 style={{
                   background: '#dcfce7',
                   border: '1px solid #86efac',
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: '6px',
+                  padding: '0.32rem 0.7rem',
+                  borderRadius: '999px',
                   color: '#166534',
-                  boxShadow: '0 1px 2px rgba(22, 101, 52, 0.05)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  boxShadow: '0 1px 2px rgba(22, 101, 52, 0.08)',
                   cursor: 'pointer',
                   transition: 'all 0.15s ease'
                 }}
-                title="Printer kasir terhubung. Klik untuk tes cetak atau menu cepat."
+                title={`Printer Bluetooth Standby (${printerPaperWidth}). Klik untuk Test Print atau opsi cepat.`}
               >
-                <span className="pill-dot" style={{ backgroundColor: '#22c55e', boxShadow: '0 0 0 2px rgba(34, 197, 94, 0.25)' }}></span>
-                <span>Printer Kasir: <strong>Terhubung</strong></span>
-                {printerDeviceName && (
-                  <span style={{ fontSize: '11px', background: '#bbf7d0', color: '#14532d', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                    {printerDeviceName}
-                  </span>
-                )}
-                <ChevronDown size={13} style={{ opacity: 0.6, transform: printerMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
-              </div>
+                <span style={{ color: '#16a34a', fontSize: '11px', lineHeight: 1 }}>●</span>
+                <span>{printerDeviceName || 'Printer BT'}</span>
+                <ChevronDown size={12} style={{ opacity: 0.65, transform: printerMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+              </button>
             ) : isPrinterConnecting ? (
-              // 2. MENYAMBUNGKAN (BIRU)
+              // 2. SEDANG MENYAMBUNG (KUNING/AMBER)
               <div
-                className="flex items-center gap-2 select-none"
+                className="flex items-center gap-1.5 select-none"
                 style={{
-                  background: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: '6px',
-                  color: '#1d4ed8'
+                  background: '#fef9c3',
+                  border: '1px solid #fde047',
+                  padding: '0.32rem 0.7rem',
+                  borderRadius: '999px',
+                  color: '#854d0e',
+                  fontSize: '12px',
+                  fontWeight: 700
                 }}
               >
-                <RefreshCw size={13} className="animate-spin text-blue-600" />
-                <span>Printer Kasir: <em>Menyambungkan...</em></span>
+                <RefreshCw size={12} className="animate-spin" />
+                <span>MENYAMBUNG BT...</span>
               </div>
-            ) : (printerDeviceName || printerDeviceId) ? (
-              // 3. TERPUTUS DENGAN PERANGKAT TERSIMPAN (MERAH & PEMBERITAHUAN KASIR)
-              <div
-                className="flex items-center gap-2 select-none"
-                style={{
-                  background: '#fee2e2',
-                  border: '1px solid #f87171',
-                  padding: '0.3rem 0.6rem',
-                  borderRadius: '6px',
-                  color: '#991b1b',
-                  boxShadow: '0 1px 3px rgba(239, 68, 68, 0.15)'
-                }}
-              >
-                <AlertCircle size={15} className="text-red-600 animate-pulse" />
-                <span>Printer Kasir: <strong style={{ color: '#b91c1c' }}>Terputus</strong></span>
-                {printerDeviceName && (
-                  <span style={{ fontSize: '10.5px', background: '#fecaca', color: '#7f1d1d', padding: '1px 4px', borderRadius: '3px', fontWeight: 600 }}>
-                    {printerDeviceName}
-                  </span>
-                )}
+            ) : (
+              // 3. TERPUTUS • KLIK 1X UNTUK SAMBUNG LANGSUNG (KUNING)
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    reconnectSavedDevice(false);
-                  }}
-                  title="Klik untuk menyambungkan printer kasir sekarang tanpa buka pengaturan"
+                  onClick={() => reconnectSavedDevice(false)}
+                  className="flex items-center gap-1.5 cursor-pointer select-none"
                   style={{
-                    background: '#dc2626',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '4px',
-                    padding: '3px 8px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    marginLeft: '2px',
-                    boxShadow: '0 1px 2px rgba(220, 38, 38, 0.25)'
+                    background: '#fef3c7',
+                    border: '1px solid #f59e0b',
+                    padding: '0.32rem 0.72rem',
+                    borderRadius: '999px',
+                    color: '#92400e',
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    boxShadow: '0 1px 3px rgba(245, 158, 11, 0.18)',
+                    cursor: 'pointer'
                   }}
+                  title={`Klik 1x untuk menyambungkan kembali ${printerDeviceName || 'Printer BT'} tanpa pindah ke Pengaturan`}
                 >
-                  <RefreshCw size={11} /> Sambungkan
+                  <span>↻ BT TERPUTUS • SAMBUNG</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setPrinterMenuOpen(!printerMenuOpen)}
-                  style={{ background: 'transparent', border: 'none', color: '#991b1b', cursor: 'pointer', padding: '1px', display: 'flex', alignItems: 'center' }}
+                  style={{
+                    background: '#fef3c7',
+                    border: '1px solid #f59e0b',
+                    borderRadius: '999px',
+                    color: '#92400e',
+                    cursor: 'pointer',
+                    padding: '0.32rem 0.4rem',
+                    display: 'flex',
+                    alignItems: 'center'
+                  }}
                   title="Opsi printer"
                 >
-                  <ChevronDown size={13} style={{ opacity: 0.7, transform: printerMenuOpen ? 'rotate(180deg)' : 'none' }} />
-                </button>
-              </div>
-            ) : (
-              // 4. BELUM DIATUR (ABU-ABU)
-              <div
-                onClick={() => connectPrinter()}
-                className="flex items-center gap-2 cursor-pointer select-none"
-                style={{
-                  background: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: '6px',
-                  color: '#475569',
-                  cursor: 'pointer'
-                }}
-                title="Klik untuk menyambungkan printer kasir Bluetooth"
-              >
-                <Printer size={14} className="text-slate-500" />
-                <span>Printer Kasir: <em>Belum Diatur</em></span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    connectPrinter();
-                  }}
-                  style={{
-                    background: '#0284c7',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '4px',
-                    padding: '2px 7px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Hubungkan
+                  <ChevronDown size={12} style={{ transform: printerMenuOpen ? 'rotate(180deg)' : 'none' }} />
                 </button>
               </div>
             )}
@@ -2501,6 +2450,7 @@ function App() {
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
 

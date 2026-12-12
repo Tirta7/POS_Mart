@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Printer, X, CheckCircle2, BluetoothConnected, RefreshCw, FileText, Receipt, Settings2 } from 'lucide-react';
+import { Printer, X, CheckCircle2, BluetoothConnected, RefreshCw, FileText, Receipt, Settings2, AlertCircle } from 'lucide-react';
 import type { SalesTransaction } from '../types';
 import { buildReceiptHtml, printReceipt } from '../utils/receipt';
 import type { ReceiptOptions } from '../utils/receipt';
@@ -37,8 +37,21 @@ const ReceiptModal: React.FC<Props> = ({
   const [paperSize, setPaperSize] = useState<'A4' | 'A5'>('A4');
   const [showA4Settings, setShowA4Settings] = useState(false);
 
-  // HTML Struk Thermal
-  const thermalHtml = useMemo(() => buildReceiptHtml(sale, options), [sale, options]);
+  const {
+    isSupported,
+    isConnected,
+    isLocked,
+    deviceName,
+    paperWidth,
+    autoPrintOnCheckout,
+    printReceiptBluetooth,
+    printDoubleCopies,
+    error: btError,
+    clearError
+  } = usePrinterStore();
+
+  // HTML Struk Thermal (sinkron dengan ukuran kertas 58mm / 80mm)
+  const thermalHtml = useMemo(() => buildReceiptHtml(sale, options), [sale, options, paperWidth]);
 
   // HTML Faktur Distributor A4
   const distOptions: DistributorInvoiceOptions = useMemo(() => ({
@@ -54,7 +67,6 @@ const ReceiptModal: React.FC<Props> = ({
   const [height, setHeight] = useState(480);
   const printed = useRef(false);
 
-  const { isConnected, deviceName, autoPrintOnCheckout, printReceiptBluetooth, printDoubleCopies } = usePrinterStore();
   const [isBtPrinting, setIsBtPrinting] = useState(false);
   const [btSuccess, setBtSuccess] = useState(false);
 
@@ -63,9 +75,9 @@ const ReceiptModal: React.FC<Props> = ({
     if (autoPrint && !printed.current) {
       printed.current = true;
       if (printFormat === 'thermal') {
-        if (isConnected && autoPrintOnCheckout) {
+        if ((isConnected || isLocked) && autoPrintOnCheckout) {
           setIsBtPrinting(true);
-          printReceiptBluetooth(sale, options).then(ok => {
+          printReceiptBluetooth(sale, options, false).then(ok => {
             setIsBtPrinting(false);
             if (ok) {
               setBtSuccess(true);
@@ -79,7 +91,7 @@ const ReceiptModal: React.FC<Props> = ({
         }
       }
     }
-  }, [autoPrint, printFormat, sale, options, isConnected, autoPrintOnCheckout, printReceiptBluetooth]);
+  }, [autoPrint, printFormat, sale, options, isConnected, isLocked, autoPrintOnCheckout, printReceiptBluetooth]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -90,8 +102,9 @@ const ReceiptModal: React.FC<Props> = ({
   }, [onClose]);
 
   const handlePrintBluetooth = async () => {
+    clearError();
     setIsBtPrinting(true);
-    const ok = await printReceiptBluetooth(sale, options);
+    const ok = await printReceiptBluetooth(sale, options, true);
     setIsBtPrinting(false);
     if (ok) {
       setBtSuccess(true);
@@ -282,11 +295,17 @@ const ReceiptModal: React.FC<Props> = ({
           </div>
         )}
 
-        {/* NOTIFIKASI SUKSES PRINT BLUETOOTH */}
+        {/* NOTIFIKASI SUKSES / ERROR PRINT BLUETOOTH */}
         {btSuccess && (
           <div style={{ background: '#ecfdf5', borderBottom: '1px solid #a7f3d0', padding: '8px 16px', fontSize: '12px', color: '#065f46', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
             <CheckCircle2 size={16} color="#059669" />
-            <span>Struk berhasil dikirim ke printer Bluetooth ({deviceName || 'Printer'})</span>
+            <span>Struk berhasil dikirim ke printer Bluetooth ({deviceName || 'Printer'} • {paperWidth})</span>
+          </div>
+        )}
+        {btError && !btSuccess && (
+          <div style={{ background: '#fff1f2', borderBottom: '1px solid #fecdd3', padding: '8px 16px', fontSize: '12px', color: '#9f1239', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <AlertCircle size={16} color="#e11d48" />
+            <span>{btError}</span>
           </div>
         )}
 
@@ -343,12 +362,12 @@ const ReceiptModal: React.FC<Props> = ({
                 <span>Cetak via USB / Sistem (A4)</span>
               </button>
 
-              {isConnected && (
+              {(isConnected || isLocked || isSupported) && (
                 <button
                   type="button"
                   onClick={handlePrintBluetooth}
                   disabled={isBtPrinting}
-                  title="Cetak ringkasan Faktur B2B langsung ke printer Bluetooth"
+                  title={`Cetak struk ke printer Bluetooth (${paperWidth})`}
                   style={{
                     padding: '12px 16px',
                     borderRadius: '10px',
@@ -357,7 +376,7 @@ const ReceiptModal: React.FC<Props> = ({
                     color: 'white',
                     fontWeight: 700,
                     fontSize: '13px',
-                    cursor: 'pointer',
+                    cursor: isBtPrinting ? 'not-allowed' : 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
@@ -365,38 +384,47 @@ const ReceiptModal: React.FC<Props> = ({
                   }}
                 >
                   {isBtPrinting ? <RefreshCw size={15} className="spin" /> : <BluetoothConnected size={16} />}
-                  <span>Cetak Bluetooth</span>
+                  <span>CETAK BLUETOOTH</span>
                 </button>
               )}
             </>
           ) : (
             /* AKSI MODE STRUK THERMAL KASIR */
             <>
-              {isConnected ? (
+              {(isConnected || isLocked || isSupported) ? (
                 <>
                   <button
                     type="button"
                     onClick={handlePrintBluetooth}
                     disabled={isBtPrinting}
+                    title={isConnected ? `Standby: ${deviceName || 'Printer BT'} (${paperWidth})` : `Sambungkan & cetak ke ${deviceName || 'Printer BT'} (${paperWidth})`}
                     style={{
-                      flex: 1.4,
+                      flex: 1.5,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: '8px',
-                      padding: '12px',
+                      padding: '12px 14px',
                       border: 'none',
                       borderRadius: '10px',
-                      background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                      background: isConnected
+                        ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
+                        : 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
                       color: 'white',
-                      fontWeight: 700,
-                      fontSize: '14px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 4px rgba(5, 150, 105, 0.25)'
+                      fontWeight: 800,
+                      fontSize: '13.5px',
+                      cursor: isBtPrinting ? 'not-allowed' : 'pointer',
+                      boxShadow: isConnected
+                        ? '0 2px 6px rgba(5, 150, 105, 0.3)'
+                        : '0 2px 6px rgba(37, 99, 235, 0.3)'
                     }}
                   >
                     {isBtPrinting ? <RefreshCw size={16} className="spin" /> : <BluetoothConnected size={17} />}
-                    <span>{isBtPrinting ? (printDoubleCopies ? 'Mencetak Lembar 1 & 2...' : 'Mencetak...') : (printDoubleCopies ? 'Cetak Bluetooth (2x)' : 'Cetak Bluetooth')}</span>
+                    <span>
+                      {isBtPrinting
+                        ? (printDoubleCopies ? 'Mencetak Lembar 1 & 2...' : 'Mencetak Bluetooth...')
+                        : (printDoubleCopies ? `CETAK BLUETOOTH (2x • ${paperWidth})` : `CETAK BLUETOOTH (${paperWidth})`)}
+                    </span>
                   </button>
 
                   <button

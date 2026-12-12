@@ -21,11 +21,45 @@ export interface EscPosOptions {
 
 export class EscPosBuilder {
   private buffer: number[] = [];
+  private paperWidth: '58mm' | '80mm';
   private width: number;
 
-  constructor(paperWidth: '58mm' | '80mm' = '58mm') {
-    this.width = paperWidth === '80mm' ? 48 : 32;
+  constructor(paperWidth: '58mm' | '80mm' = '58mm', compactFont: boolean = false) {
+    this.paperWidth = paperWidth;
+    this.width = compactFont
+      ? (paperWidth === '80mm' ? 64 : 42)
+      : (paperWidth === '80mm' ? 48 : 32);
     this.init();
+    if (compactFont) {
+      this.fontB(true);
+    }
+  }
+
+  /**
+   * Pilih Font B (9x17, lebih kecil & muat 42 char di 58mm / 64 char di 80mm)
+   * atau Font A (12x24, standar 32 char di 58mm / 48 char di 80mm).
+   */
+  fontB(enable: boolean = true): this {
+    this.buffer.push(ESC, 0x4D, enable ? 0x01 : 0x00);
+    this.width = enable
+      ? (this.paperWidth === '80mm' ? 64 : 42)
+      : (this.paperWidth === '80mm' ? 48 : 32);
+    return this;
+  }
+
+  /** Atur jarak antar baris lebih rapat (line spacing) agar struk compact & rapi */
+  lineSpacing(dots: number = 22): this {
+    this.buffer.push(ESC, 0x33, Math.max(16, Math.min(48, dots)));
+    return this;
+  }
+
+  resetLineSpacing(): this {
+    this.buffer.push(ESC, 0x32);
+    return this;
+  }
+
+  getWidth(): number {
+    return this.width;
   }
 
   appendRawBytes(bytes: number[] | Uint8Array): this {
@@ -100,18 +134,97 @@ export class EscPosBuilder {
   }
 
   /**
+   * Word-wrap pintar agar teks panjang tidak terpotong di tengah kata.
+   */
+  wrapText(str: string, maxLen: number = this.width): string[] {
+    const clean = String(str || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    if (clean.length <= maxLen) return [clean];
+
+    const words = clean.split(' ');
+    const lines: string[] = [];
+    let current = '';
+
+    for (const word of words) {
+      if (!current) {
+        if (word.length <= maxLen) {
+          current = word;
+        } else {
+          // Pecah kata yang lebih panjang dari lebar kolom
+          for (let i = 0; i < word.length; i += maxLen) {
+            const slice = word.slice(i, i + maxLen);
+            if (slice.length === maxLen) lines.push(slice);
+            else current = slice;
+          }
+        }
+      } else if (current.length + 1 + word.length <= maxLen) {
+        current += ' ' + word;
+      } else {
+        lines.push(current);
+        if (word.length <= maxLen) {
+          current = word;
+        } else {
+          current = '';
+          for (let i = 0; i < word.length; i += maxLen) {
+            const slice = word.slice(i, i + maxLen);
+            if (slice.length === maxLen) lines.push(slice);
+            else current = slice;
+          }
+        }
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  /** Cetak teks dengan word-wrap rapi (mendukung rata kiri / tengah) */
+  wrappedLines(str: string, maxLen: number = this.width): this {
+    const lines = this.wrapText(str, maxLen);
+    for (const line of lines) {
+      this.textLine(line);
+    }
+    return this;
+  }
+
+  /**
    * Baris 2 kolom: Rata kiri dan Rata kanan pas di batas kertas
-   * Contoh: "Indomie Goreng          Rp 3.500"
+   * Contoh: "Indomie Goreng                 3.500"
    */
   twoColumns(left: string, right: string): this {
     const r = right.trim();
-    const availableLeft = this.width - r.length - 1;
+    const availableLeft = Math.max(4, this.width - r.length - 1);
     let l = left.trim();
     if (l.length > availableLeft) {
       l = l.slice(0, availableLeft);
     }
     const spaces = Math.max(1, this.width - l.length - r.length);
     return this.textLine(l + ' '.repeat(spaces) + r);
+  }
+
+  /**
+   * Baris item dengan nominal TEPAT di samping kanan nama item.
+   * Jika nama item panjang, baris pertama memuat awal nama + nominal rata kanan,
+   * dan sisa nama di-wrap rapi di baris berikutnya tanpa memotong kata.
+   */
+  itemWithAmount(leftTitle: string, rightAmount: string, indent: string = '   '): this {
+    const r = rightAmount.trim();
+    const firstLineMax = Math.max(10, this.width - r.length - 2);
+    const wrapped = this.wrapText(leftTitle, firstLineMax);
+    if (wrapped.length === 0) {
+      return this.twoColumns('', r);
+    }
+    const first = wrapped[0];
+    const spaces = Math.max(1, this.width - first.length - r.length);
+    this.textLine(first + ' '.repeat(spaces) + r);
+
+    if (wrapped.length > 1) {
+      const restText = wrapped.slice(1).join(' ');
+      const restLines = this.wrapText(restText, Math.max(10, this.width - indent.length));
+      for (const line of restLines) {
+        this.textLine(indent + line);
+      }
+    }
+    return this;
   }
 
   cut(full: boolean = false): this {
@@ -256,8 +369,9 @@ export const buildTestReceiptBytes = async (storeName: string, options: EscPosOp
     .divider('-')
     .alignLeft()
     .twoColumns('Koneksi', 'Bluetooth ESC/POS')
+    .twoColumns('Mode', 'Standby Auto-Reconnect')
     .twoColumns('Lebar Kertas', pWidth)
-    .twoColumns('Status', 'BERHASIL TERHUBUNG')
+    .twoColumns('Status', 'STANDBY TERHUBUNG')
     .twoColumns('Waktu', new Date().toLocaleTimeString('id-ID'))
     .twoColumns('Tanggal', new Date().toLocaleDateString('id-ID'))
     .divider('-')
@@ -287,7 +401,7 @@ export const buildReceiptEscPos = async (
   printerOpts: EscPosOptions = {}
 ): Promise<Uint8Array> => {
   const pWidth = printerOpts.paperWidth || '58mm';
-  const builder = new EscPosBuilder(pWidth);
+  const builder = new EscPosBuilder(pWidth, false);
 
   const settings = useSettingsStore.getState();
   const headerRaw = (settings.invoiceHeader || '').trim() || defaultInvoiceHeader(receiptOpts.storeName || settings.appName || 'POS MART');
@@ -303,16 +417,18 @@ export const buildReceiptEscPos = async (
     }
   }
 
-  // 1. Header Toko
+  // 1. Header Toko (Font A standar, rapi dengan word-wrap)
   const headerLines = headerRaw.split('\n').map((s: string) => s.trim()).filter(Boolean);
 
   builder.alignCenter().bold(true);
   if (headerLines.length > 0) {
     builder.doubleHeight(true).textLine(headerLines[0]).doubleHeight(false);
+    builder.bold(false);
     for (let i = 1; i < headerLines.length; i++) {
-      builder.textLine(headerLines[i]);
+      builder.wrappedLines(headerLines[i]);
     }
   }
+  builder.bold(true);
   if (printerOpts.copyLabel) {
     builder.textLine(`[ ${printerOpts.copyLabel} ]`);
   } else {
@@ -320,7 +436,7 @@ export const buildReceiptEscPos = async (
   }
   builder.bold(false);
 
-  // 2. Info Transaksi (Nota, Kasir, Tanggal)
+  // 2. Info Transaksi (Nota, Waktu, Kasir, Pelanggan)
   builder.divider('-');
   builder.alignLeft();
   builder.twoColumns('No. Nota', sale.id.replace('INV-', ''));
@@ -332,26 +448,30 @@ export const buildReceiptEscPos = async (
   if (sale.employeeName || sale.employeeId) {
     builder.twoColumns('Kasir', sale.employeeName || sale.employeeId || 'Kasir');
   }
-  if (sale.customerName && sale.customerName !== 'Retail') {
-    builder.twoColumns('Pelanggan', sale.customerName);
+  const custName = receiptOpts.customerName || sale.customerName;
+  if (custName && custName !== 'Retail' && custName !== 'Umum') {
+    builder.twoColumns('Pelanggan', custName);
   }
   builder.divider('-');
+  builder.bold(true).twoColumns('ITEM', 'TOTAL (Rp)').bold(false);
+  builder.divider('-');
 
-  // 3. Daftar Item
+  // 3. Daftar Item (Nominal tepat di samping kanan nama item, qty x harga di baris bawah)
   builder.alignLeft();
   const products = useInventoryStore.getState().products;
+  let totalQty = 0;
   for (let idx = 0; idx < sale.items.length; idx++) {
     const item = sale.items[idx];
+    totalQty += Number(item.qty || 0);
     const p = products.find(x => x.id === item.productId);
     const unit = item.tierUnit || p?.unit || 'Pcs';
 
-    // Tier badge keterangan: [DUS], [SLOP], [GROSIR], [ECER], atau satuan khusus
+    // Tier badge ringkas agar tidak memenuhi lebar struk
     let tierBadge = '';
     if (item.tierType === 'BOX') {
-      tierBadge = item.tierMultiplier ? ` [DUS (${item.tierMultiplier} ${p?.unit || 'pcs'})]` : ' [DUS]';
+      tierBadge = ' [DUS]';
     } else if (item.tierType === 'MID') {
-      const mUnit = (item.tierUnit || 'SLOP').toUpperCase();
-      tierBadge = item.tierMultiplier ? ` [${mUnit} (${item.tierMultiplier} ${p?.unit || 'pcs'})]` : ` [${mUnit}]`;
+      tierBadge = ` [${(item.tierUnit || 'SLOP').toUpperCase()}]`;
     } else if (item.tierType === 'WHOLESALE') {
       tierBadge = ' [GROSIR]';
     } else if (item.tierType === 'RETAIL') {
@@ -361,39 +481,35 @@ export const buildReceiptEscPos = async (
     }
 
     const itemTitle = `${idx + 1}. ${item.name}${tierBadge}`;
-    builder.bold(true).textLine(itemTitle).bold(false);
+    const subtotalStr = fmtNum(item.subtotal);
+    builder.bold(true).itemWithAmount(itemTitle, subtotalStr, '   ').bold(false);
 
     if (item.variantName && !item.variantName.startsWith('[')) {
-      builder.textLine(`   Varian: ${item.variantName}`);
-    }
-
-    if (p?.sku) {
-      builder.textLine(`   SKU: ${p.sku}`);
+      builder.wrappedLines(`   Varian: ${item.variantName}`);
     }
 
     const isCustom = Boolean(item.isCustomPrice || (item.originalPrice && item.originalPrice !== item.price));
     if (isCustom) {
       const customLabel = item.customPriceNote ? `*${item.customPriceNote}` : '*Harga Khusus';
       const origNote = (item.originalPrice && item.originalPrice !== item.price) ? ` (Normal: ${fmtNum(item.originalPrice)})` : '';
-      builder.textLine(`   ${customLabel}${origNote}`);
+      builder.wrappedLines(`   ${customLabel}${origNote}`);
     }
 
-    const unitPrice = item.price;
-    const qtyStr = `${item.qty} ${unit} x ${fmtNum(unitPrice)}`;
-    const subtotalStr = fmtNum(item.subtotal);
-    builder.twoColumns(`   ${qtyStr}`, subtotalStr);
+    const qtyLine = `   ${item.qty} ${unit} x ${fmtNum(item.price)}`;
+    builder.textLine(qtyLine);
   }
 
   // 4. Perhitungan Finansial
   builder.divider('-');
-  builder.twoColumns('Subtotal', fmtNum(sale.subtotal));
+  builder.twoColumns('Total Item', `${sale.items.length} jenis / ${totalQty} qty`);
+  builder.twoColumns('Subtotal', fmtNum(sale.subtotal || sale.total));
 
   if (sale.discount && sale.discount > 0) {
-    builder.twoColumns('Diskon Transaksi', `-${fmtNum(sale.discount)}`);
+    builder.twoColumns('Diskon', `-${fmtNum(sale.discount)}`);
   }
 
   if (sale.shippingCost && sale.shippingCost > 0) {
-    builder.twoColumns('Biaya Ongkir', `+${fmtNum(sale.shippingCost)}`);
+    builder.twoColumns('Ongkir', `+${fmtNum(sale.shippingCost)}`);
   }
 
   if (sale.tax && sale.tax > 0) {
@@ -406,18 +522,30 @@ export const buildReceiptEscPos = async (
 
   builder.divider('=');
   builder.bold(true).doubleHeight(true);
-  builder.twoColumns('TOTAL', fmtNum(sale.total));
+  builder.twoColumns('TOTAL', `Rp ${fmtNum(sale.total)}`);
   builder.doubleHeight(false).bold(false);
   builder.divider('=');
 
-  // 5. Pembayaran & Kembalian
-  builder.twoColumns('Metode Bayar', sale.paymentMethod || 'TUNAI');
-  const isCash = (sale.paymentMethod || 'TUNAI').toUpperCase() === 'TUNAI';
-  if (isCash) {
-    builder.twoColumns('Uang Tunai', fmtNum(sale.tendered || sale.total));
-    builder.bold(true);
-    builder.twoColumns('Kembalian', fmtNum(sale.change || 0));
-    builder.bold(false);
+  // 5. Pembayaran & Kembalian (Fix: non-tunai tidak menampilkan kembalian negatif)
+  const payMethod = (sale.paymentMethod || 'TUNAI').toUpperCase();
+  builder.twoColumns('Metode Bayar', payMethod);
+  const isCash = payMethod === 'TUNAI';
+  const isTempo = payMethod === 'TEMPO' || (sale.paymentStatus && sale.paymentStatus !== 'PAID');
+
+  if (isTempo) {
+    const paid = Number(sale.paidAmount || 0);
+    const remain = sale.remainingAmount != null ? Number(sale.remainingAmount) : Math.max(0, Number(sale.total || 0) - paid);
+    builder.twoColumns('Status', sale.paymentStatus === 'PARTIAL' ? 'CICILAN' : 'TEMPO');
+    if (paid > 0) builder.twoColumns('DP / Terbayar', fmtNum(paid));
+    builder.bold(true).twoColumns('Sisa Tagihan', fmtNum(remain)).bold(false);
+  } else if (isCash) {
+    const tendered = Number(sale.tendered || sale.total || 0);
+    const change = Math.max(0, sale.change != null ? Number(sale.change) : (tendered - Number(sale.total || 0)));
+    builder.twoColumns('Bayar (Tunai)', fmtNum(tendered));
+    builder.bold(true).twoColumns('Kembalian', fmtNum(change)).bold(false);
+  } else {
+    builder.twoColumns('Dibayar', fmtNum(sale.total));
+    builder.bold(true).twoColumns('Status', 'LUNAS').bold(false);
   }
 
   if (sale.notes) {
@@ -428,21 +556,21 @@ export const buildReceiptEscPos = async (
       .split('|')
       .map(s => s.trim())
       .filter(Boolean)
-      .join(' • ');
+      .join(' - ');
     if (cleanEscNote) {
       builder.divider('-');
-      builder.text(`Catatan: ${cleanEscNote}`);
+      builder.wrappedLines(`Catatan: ${cleanEscNote}`);
     }
   }
 
   builder.divider('-');
 
-  // 6. Footer Struk
+  // 6. Footer Struk (word-wrap rata tengah agar tidak patah kata)
   const footerLines = footerRaw.split('\n').map((s: string) => s.trim()).filter(Boolean);
 
   builder.alignCenter();
   for (const line of footerLines) {
-    builder.textLine(line);
+    builder.wrappedLines(line);
   }
 
   // 7. Selesai & Potong Kertas

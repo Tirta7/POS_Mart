@@ -4,7 +4,6 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import {
   Printer,
   Bluetooth,
-  BluetoothConnected,
   BluetoothOff,
   CheckCircle2,
   AlertCircle,
@@ -17,8 +16,13 @@ import {
   CreditCard,
   Save,
   Eye,
-  Trash2
+  Trash2,
+  Lock,
+  Unlock,
+  Check,
+  Info
 } from 'lucide-react';
+import { CHROME_BT_PERMISSIONS_FLAG_URL } from '../../utils/bluetoothPrinter';
 import { printDistributorInvoice } from '../../utils/distributorInvoice';
 import type { SalesTransaction } from '../../types';
 
@@ -27,6 +31,7 @@ const PrinterSettings: React.FC = () => {
     isSupported,
     isConnected,
     isConnecting,
+    isLocked,
     deviceName,
     paperWidth,
     autoCut,
@@ -37,7 +42,6 @@ const PrinterSettings: React.FC = () => {
     error,
     connect,
     reconnectSavedDevice,
-    disconnect,
     forgetDevice,
     testPrint,
     setPaperWidth,
@@ -85,6 +89,24 @@ const PrinterSettings: React.FC = () => {
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [testPrintSuccess, setTestPrintSuccess] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [flagCopied, setFlagCopied] = useState(false);
+
+  const handleCopyChromeFlag = async () => {
+    try {
+      await navigator.clipboard.writeText(CHROME_BT_PERMISSIONS_FLAG_URL);
+      setFlagCopied(true);
+      setTimeout(() => setFlagCopied(false), 3000);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = CHROME_BT_PERMISSIONS_FLAG_URL;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      setFlagCopied(true);
+      setTimeout(() => setFlagCopied(false), 3000);
+    }
+  };
 
   const handleTestPrint = async () => {
     setIsTesting(true);
@@ -260,33 +282,43 @@ const PrinterSettings: React.FC = () => {
                 <Printer size={28} />
               </div>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
-                    Printer Kasir Bluetooth (ESC/POS)
+                    Printer Bluetooth Kasir (Mode Standby)
                   </h3>
                   <span style={{
                     fontSize: '11px',
-                    fontWeight: 700,
-                    padding: '2px 8px',
+                    fontWeight: 800,
+                    padding: '3px 10px',
                     borderRadius: '20px',
-                    background: isConnected ? '#15803d' : '#475569',
+                    background: isConnected ? '#15803d' : isLocked ? '#b45309' : '#475569',
                     color: 'white',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '5px'
+                    gap: '6px',
+                    letterSpacing: '0.3px'
                   }}>
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: isConnected ? '#4ade80' : '#94a3b8' }} />
-                    {isConnected ? 'TERHUBUNG' : 'TERPUTUS'}
+                    <span style={{
+                      width: '7px',
+                      height: '7px',
+                      borderRadius: '50%',
+                      background: isConnected ? '#4ade80' : isLocked ? '#fde047' : '#94a3b8'
+                    }} />
+                    {isConnected
+                      ? `STANDBY • ${deviceName || 'Printer BT'}`
+                      : isLocked
+                      ? `TERKUNCI • ${deviceName || 'Printer BT'}`
+                      : 'BELUM TERHUBUNG'}
                   </span>
                 </div>
                 <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#94a3b8', lineHeight: 1.5 }}>
-                  Cetak struk nota belanja kasir langsung dari laptop, tablet, atau smartphone ke printer thermal via Bluetooth tanpa kabel.
+                  Kunci printer thermal 1x saja agar tetap terhubung dalam Mode Standby — langsung cetak tanpa popup pairing berulang & otomatis tersambung kembali setelah refresh.
                 </p>
               </div>
             </div>
 
             {/* CONNECTION BUTTONS */}
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               {isConnected ? (
                 <>
                   <button
@@ -294,60 +326,100 @@ const PrinterSettings: React.FC = () => {
                     onClick={handleTestPrint}
                     disabled={isTesting}
                     style={{
-                      padding: '10px 18px', borderRadius: '8px',
+                      padding: '10px 16px', borderRadius: '8px',
                       background: '#059669', color: 'white', border: 'none',
                       fontWeight: 700, fontSize: '13px', cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', gap: '8px',
+                      display: 'flex', alignItems: 'center', gap: '7px',
                       boxShadow: '0 2px 4px rgba(5, 150, 105, 0.3)'
                     }}
                   >
                     {isTesting ? <RefreshCw size={15} className="spin" /> : <Printer size={15} />}
-                    <span>Test Cetak Struk</span>
+                    <span>Test Print</span>
                   </button>
                   <button
                     type="button"
-                    onClick={disconnect}
+                    onClick={connect}
+                    disabled={isConnecting || !isSupported}
                     style={{
-                      padding: '10px 16px', borderRadius: '8px',
-                      background: '#334155', color: '#f1f5f9', border: '1px solid #475569',
+                      padding: '10px 14px', borderRadius: '8px',
+                      background: '#1e293b', color: '#e2e8f0', border: '1px solid #475569',
                       fontWeight: 600, fontSize: '13px', cursor: 'pointer',
                       display: 'flex', alignItems: 'center', gap: '6px'
                     }}
                   >
-                    <BluetoothOff size={15} />
-                    <span>Putuskan</span>
+                    <Bluetooth size={14} />
+                    <span>Ganti Printer</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={forgetDevice}
+                    style={{
+                      padding: '10px 14px', borderRadius: '8px',
+                      background: '#7f1d1d', color: '#fee2e2', border: '1px solid #991b1b',
+                      fontWeight: 700, fontSize: '13px', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', gap: '6px'
+                    }}
+                  >
+                    <Unlock size={14} />
+                    <span>Putuskan & Lepas Kunci</span>
                   </button>
                 </>
-              ) : deviceName ? (
+              ) : isLocked && deviceName ? (
                 <>
                   <button
                     type="button"
                     onClick={() => reconnectSavedDevice(false)}
                     disabled={isConnecting || !isSupported}
                     style={{
-                      padding: '11px 20px', borderRadius: '9px', border: 'none',
+                      padding: '10px 18px', borderRadius: '9px', border: 'none',
                       background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                      color: 'white', fontWeight: 700, fontSize: '13.5px',
+                      color: 'white', fontWeight: 700, fontSize: '13px',
                       cursor: (isConnecting || !isSupported) ? 'not-allowed' : 'pointer',
-                      display: 'flex', alignItems: 'center', gap: '8px',
+                      display: 'flex', alignItems: 'center', gap: '7px',
                       boxShadow: '0 4px 10px rgba(37, 99, 235, 0.35)'
                     }}
                   >
-                    {isConnecting ? <RefreshCw size={16} className="spin" /> : <BluetoothConnected size={17} />}
-                    <span>{isConnecting ? 'Menyambungkan...' : `Sambungkan ke ${deviceName}`}</span>
+                    <RefreshCw size={15} className={isConnecting ? 'spin' : ''} />
+                    <span>{isConnecting ? 'Menyambungkan...' : 'Sambungkan Ulang'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTestPrint}
+                    disabled={isTesting || isConnecting}
+                    style={{
+                      padding: '10px 14px', borderRadius: '9px', border: 'none',
+                      background: '#059669', color: 'white', fontWeight: 700, fontSize: '13px',
+                      cursor: (isTesting || isConnecting) ? 'not-allowed' : 'pointer',
+                      display: 'flex', alignItems: 'center', gap: '6px'
+                    }}
+                  >
+                    <Printer size={14} />
+                    <span>Test Print</span>
                   </button>
                   <button
                     type="button"
                     onClick={connect}
                     disabled={isConnecting || !isSupported}
-                    title="Cari dan pilih printer Bluetooth baru"
+                    title="Pilih dan kunci printer Bluetooth lain"
                     style={{
-                      padding: '11px 16px', borderRadius: '9px', border: '1px solid #475569',
+                      padding: '10px 14px', borderRadius: '9px', border: '1px solid #475569',
                       background: '#1e293b', color: '#e2e8f0', fontWeight: 600, fontSize: '13px',
                       cursor: (isConnecting || !isSupported) ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    Cari Printer Baru
+                    Ganti Printer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={forgetDevice}
+                    style={{
+                      padding: '10px 14px', borderRadius: '9px', border: '1px solid #991b1b',
+                      background: '#7f1d1d', color: '#fee2e2', fontWeight: 700, fontSize: '13px',
+                      cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
+                    }}
+                  >
+                    <Unlock size={14} />
+                    <span>Putuskan & Lepas Kunci</span>
                   </button>
                 </>
               ) : (
@@ -364,8 +436,8 @@ const PrinterSettings: React.FC = () => {
                     boxShadow: isSupported ? '0 4px 10px rgba(37, 99, 235, 0.35)' : 'none'
                   }}
                 >
-                  {isConnecting ? <RefreshCw size={16} className="spin" /> : <BluetoothConnected size={17} />}
-                  <span>{isConnecting ? 'Mencari Printer...' : 'Cari & Hubungkan Printer'}</span>
+                  {isConnecting ? <RefreshCw size={16} className="spin" /> : <Lock size={16} />}
+                  <span>{isConnecting ? 'Mencari Printer...' : 'Hubungkan & Kunci Printer BT'}</span>
                 </button>
               )}
             </div>
@@ -415,35 +487,37 @@ const PrinterSettings: React.FC = () => {
                       <Bluetooth size={22} />
                     </div>
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 800, fontSize: '14.5px', color: '#0f172a' }}>
-                          {deviceName || 'Belum Ada Printer Terpilih'}
+                          {deviceName || 'Belum Ada Printer Terkunci'}
                         </span>
-                        {deviceName && (
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '12px',
-                            background: isConnected ? '#ecfdf5' : '#fef3c7',
-                            color: isConnected ? '#059669' : '#b45309'
-                          }}>
-                            {isConnected ? 'TERHUBUNG' : 'TERSIMPAN (TERPUTUS)'}
-                          </span>
-                        )}
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          padding: '2px 9px',
+                          borderRadius: '12px',
+                          background: isConnected ? '#ecfdf5' : isLocked ? '#fef3c7' : '#f1f5f9',
+                          color: isConnected ? '#059669' : isLocked ? '#b45309' : '#64748b'
+                        }}>
+                          {isConnected
+                            ? `STANDBY • ${deviceName || 'Printer BT'}`
+                            : isLocked
+                            ? `TERKUNCI • ${deviceName || 'Printer BT'}`
+                            : 'BELUM TERHUBUNG'}
+                        </span>
                       </div>
                       <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
                         {isConnected
-                          ? 'Terhubung via Bluetooth GATT — Siap mencetak nota kasir'
-                          : deviceName
-                          ? 'Perangkat tersimpan. Klik "Sambungkan Sekarang" untuk langsung koneksi tanpa scan ulang'
-                          : 'Klik "Cari & Hubungkan Printer" untuk menghubungkan printer'}
+                          ? 'Koneksi GATT Standby aktif — cetak langsung tanpa popup pairing & tetap hidup saat pindah halaman.'
+                          : isLocked
+                          ? 'Perangkat terkunci di memori browser. Klik "Sambungkan Ulang" untuk memulihkan sesi Standby.'
+                          : 'Klik "Hubungkan & Kunci Printer BT" untuk memilih printer 1x saja.'}
                       </div>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {!isConnected && deviceName && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {!isConnected && isLocked && (
                       <>
                         <button
                           type="button"
@@ -457,38 +531,67 @@ const PrinterSettings: React.FC = () => {
                             boxShadow: '0 2px 4px rgba(37,99,235,0.25)'
                           }}
                         >
-                          <RefreshCw size={13} className={isConnecting ? "spin" : ""} />
-                          <span>{isConnecting ? 'Menyambungkan...' : 'Sambungkan Sekarang'}</span>
+                          <RefreshCw size={13} className={isConnecting ? 'spin' : ''} />
+                          <span>{isConnecting ? 'Menyambungkan...' : 'Sambungkan Ulang'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={connect}
+                          disabled={isConnecting}
+                          style={{
+                            padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1',
+                            background: 'white', color: '#334155', fontWeight: 600, fontSize: '12px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Ganti Printer
                         </button>
 
                         <button
                           type="button"
                           onClick={forgetDevice}
-                          title="Hapus memori printer tersimpan"
+                          title="Putuskan koneksi & hapus kunci printer dari browser"
                           style={{
-                            padding: '8px 12px', borderRadius: '8px', border: '1px solid #e2e8f0',
-                            background: 'white', color: '#dc2626', fontWeight: 600, fontSize: '12px',
+                            padding: '8px 12px', borderRadius: '8px', border: '1px solid #fecaca',
+                            background: '#fff1f2', color: '#dc2626', fontWeight: 700, fontSize: '12px',
                             cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px'
                           }}
                         >
                           <Trash2 size={13} />
-                          <span>Ganti Printer</span>
+                          <span>Lepas Kunci</span>
                         </button>
                       </>
                     )}
 
                     {isConnected && (
-                      <button
-                        type="button"
-                        onClick={disconnect}
-                        style={{
-                          padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1',
-                          background: 'white', color: '#475569', fontWeight: 600, fontSize: '12px',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Putuskan
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleTestPrint}
+                          disabled={isTesting}
+                          style={{
+                            padding: '8px 12px', borderRadius: '8px', border: 'none',
+                            background: '#059669', color: 'white', fontWeight: 700, fontSize: '12px',
+                            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px'
+                          }}
+                        >
+                          <Printer size={13} />
+                          <span>{isTesting ? 'Mencetak...' : 'Test Print'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={forgetDevice}
+                          style={{
+                            padding: '8px 12px', borderRadius: '8px', border: '1px solid #fecaca',
+                            background: '#fff1f2', color: '#dc2626', fontWeight: 700, fontSize: '12px',
+                            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px'
+                          }}
+                        >
+                          <BluetoothOff size={13} />
+                          <span>Putuskan & Lepas Kunci</span>
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -621,6 +724,64 @@ const PrinterSettings: React.FC = () => {
                       style={{ width: '18px', height: '18px', cursor: 'pointer' }}
                     />
                   </label>
+                </div>
+              </div>
+
+              {/* KOTAK TIPS AUTO-RECONNECT TAHAN REFRESH (CHROME PC & TABLET ANDROID) */}
+              <div style={{
+                background: '#eff6ff',
+                borderRadius: '12px',
+                border: '1px solid #bfdbfe',
+                padding: '16px 18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#1e40af', fontWeight: 800, fontSize: '13px' }}>
+                  <Info size={16} color="#2563eb" />
+                  <span>Tips Auto-Reconnect Tahan Refresh (Chrome PC & Tablet Android)</span>
+                </div>
+                <p style={{ margin: 0, fontSize: '12px', color: '#1e3a8a', lineHeight: 1.55 }}>
+                  Agar printer tetap tersambung otomatis <strong>tanpa popup pairing</strong> meskipun halaman di-refresh atau browser dibuka ulang, aktifkan pengaturan eksperimental Chrome berikut (set ke <strong>Enabled</strong> lalu klik <strong>Relaunch</strong>):
+                </p>
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  background: 'white',
+                  border: '1px solid #93c5fd',
+                  borderRadius: '8px',
+                  padding: '8px 12px',
+                  flexWrap: 'wrap'
+                }}>
+                  <code style={{ fontSize: '11.5px', color: '#1d4ed8', fontWeight: 700, wordBreak: 'break-all' }}>
+                    {CHROME_BT_PERMISSIONS_FLAG_URL}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyChromeFlag}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: flagCopied ? '#16a34a' : '#2563eb',
+                      color: 'white',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                  >
+                    {flagCopied ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{flagCopied ? 'Tersalin!' : 'Salin Link'}</span>
+                  </button>
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#3b82f6', lineHeight: 1.45 }}>
+                  Cara pakai: Klik <strong>Salin Link</strong> → tempel di address bar Chrome (PC / Tablet Android) → ubah ke <strong>Enabled</strong> → <strong>Relaunch</strong> → hubungkan & kunci printer 1x di sini.
                 </div>
               </div>
 

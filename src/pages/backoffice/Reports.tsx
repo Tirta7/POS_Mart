@@ -3287,6 +3287,8 @@ const Reports: React.FC = () => {
         <ReceiptModal
           sale={reprint.sale}
           options={reprint.options}
+          autoPrint={false}
+          title="Cetak Ulang Struk"
           onClose={() => setReprint(null)}
         />
       )}

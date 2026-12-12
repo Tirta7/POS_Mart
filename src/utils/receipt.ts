@@ -77,13 +77,12 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
       const p = products.find(x => x.id === i.productId);
       const unit = i.tierUnit || p?.unit || 'Pcs';
 
-      // Label kemasan / grosir / ecer
+      // Label kemasan / grosir / ecer (ringkas agar tidak memakan lebar struk)
       let tierBadge = '';
       if (i.tierType === 'BOX') {
-        tierBadge = i.tierMultiplier ? ` [DUS (${i.tierMultiplier} ${p?.unit || 'pcs'})]` : ' [DUS]';
+        tierBadge = ' [DUS]';
       } else if (i.tierType === 'MID') {
-        const mUnit = (i.tierUnit || 'SLOP').toUpperCase();
-        tierBadge = i.tierMultiplier ? ` [${mUnit} (${i.tierMultiplier} ${p?.unit || 'pcs'})]` : ` [${mUnit}]`;
+        tierBadge = ` [${(i.tierUnit || 'SLOP').toUpperCase()}]`;
       } else if (i.tierType === 'WHOLESALE') {
         tierBadge = ' [GROSIR]';
       } else if (i.tierType === 'RETAIL') {
@@ -93,18 +92,17 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
       }
 
       const isCustom = Boolean(i.isCustomPrice || (i.originalPrice && i.originalPrice !== i.price));
-      const customLabel = i.customPriceNote ? `* Special: ${esc(i.customPriceNote)}` : '* Special Price';
+      const customLabel = i.customPriceNote ? `*${esc(i.customPriceNote)}` : '*Harga Khusus';
       const origNote = (isCustom && i.originalPrice && i.originalPrice !== i.price) ? ` (Normal: ${idr(i.originalPrice)})` : '';
       return `
       <div class="item">
-        <div class="item-name"><span class="item-num">${idx + 1}.</span> ${esc(i.name)}${tierBadge}</div>
-        ${i.variantName && !i.variantName.startsWith('[') ? `<div class="item-sub">Varian: ${esc(i.variantName)}</div>` : ''}
-        ${p?.sku ? `<div class="item-sub">SKU: ${esc(p.sku)}</div>` : ''}
-        ${isCustom ? `<div class="item-sub item-custom">${customLabel}${origNote}</div>` : ''}
-        <div class="item-row">
-          <span class="item-qty">${num(i.qty)} ${esc(unit)} × ${idr(i.price)}</span>
-          <span class="item-amount">${idr(i.subtotal)}</span>
+        <div class="item-top">
+          <div class="item-name"><span class="item-num">${idx + 1}.</span> ${esc(i.name)}${tierBadge}</div>
+          <div class="item-amount">${idr(i.subtotal)}</div>
         </div>
+        ${i.variantName && !i.variantName.startsWith('[') ? `<div class="item-sub">Varian: ${esc(i.variantName)}</div>` : ''}
+        ${isCustom ? `<div class="item-sub item-custom">${customLabel}${origNote}</div>` : ''}
+        <div class="item-qty">${num(i.qty)} ${esc(unit)} × ${idr(i.price)}</div>
       </div>`;
     })
     .join('');
@@ -148,13 +146,11 @@ export const buildReceiptContent = (sale: SalesTransaction, opts: ReceiptOptions
 
   <hr class="dash" />
 
-  <div class="meta-grid">
-    <div class="meta-cell"><span class="meta-k">No. Nota</span><span class="meta-v">${esc(noNota)}</span></div>
-    <div class="meta-cell"><span class="meta-k">Tgl</span><span class="meta-v">${tgl}</span></div>
-    <div class="meta-cell"><span class="meta-k">Kasir</span><span class="meta-v">${esc(sale.employeeName || '-')}</span></div>
-    <div class="meta-cell"><span class="meta-k">Jam</span><span class="meta-v">${jam}</span></div>
-    <div class="meta-cell"><span class="meta-k">Pelanggan</span><span class="meta-v">${esc(customer)}</span></div>
-    <div class="meta-cell"><span class="meta-k">Tipe</span><span class="meta-v">${esc(opts.orderType ? (ORDER_LABEL[opts.orderType] || opts.orderType) : 'Reguler')}</span></div>
+  <div class="meta-list">
+    <div class="meta-row"><span class="meta-k">No. Nota</span><span class="meta-v">${esc(noNota)}</span></div>
+    <div class="meta-row"><span class="meta-k">Waktu</span><span class="meta-v">${tgl}, ${jam.slice(0, 5)}</span></div>
+    <div class="meta-row"><span class="meta-k">Kasir</span><span class="meta-v">${esc(sale.employeeName || '-')}</span></div>
+    <div class="meta-row"><span class="meta-k">Pelanggan</span><span class="meta-v">${esc(customer)} • ${esc(opts.orderType ? (ORDER_LABEL[opts.orderType] || opts.orderType) : 'Reguler')}</span></div>
   </div>
 
   <hr class="dash" />
@@ -314,22 +310,21 @@ export const buildReceiptHtml = (sale: SalesTransaction, opts: ReceiptOptions, c
   .dash { border: 0; border-top: 1px dashed #777; margin: 6px 0; }
   .solid { border: 0; border-top: 1.5px solid #000; margin: 6px 0; }
   
-  /* Meta Grid */
-  .meta-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    column-gap: 3mm;
-    row-gap: 2px;
+  /* Meta List (1 baris per info agar No. Nota panjang tidak terpotong) */
+  .meta-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     font-size: 10.5px;
   }
-  .meta-cell {
+  .meta-row {
     display: flex;
     justify-content: space-between;
-    gap: 4px;
-    min-width: 0;
+    align-items: baseline;
+    gap: 6px;
   }
   .meta-k { color: #555; font-weight: 500; flex-shrink: 0; }
-  .meta-v { color: #000; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+  .meta-v { color: #000; font-weight: 700; text-align: right; white-space: nowrap; }
 
   /* Items */
   .items-head {
@@ -342,14 +337,22 @@ export const buildReceiptHtml = (sale: SalesTransaction, opts: ReceiptOptions, c
     padding: 2px 0;
   }
   .item {
-    margin-bottom: 5px;
+    margin-bottom: 6px;
+  }
+  .item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
   }
   .item-name {
     font-size: 11.5px;
     font-weight: 700;
     color: #000;
-    line-height: 1.25;
+    line-height: 1.3;
     word-break: break-word;
+    flex: 1;
+    min-width: 0;
   }
   .item-num {
     display: inline-block;
@@ -359,28 +362,24 @@ export const buildReceiptHtml = (sale: SalesTransaction, opts: ReceiptOptions, c
     font-size: 9.5px;
     color: #555;
     padding-left: 3.5mm;
-    font-family: monospace;
   }
   .item-custom {
     color: #dc2626;
     font-weight: 700;
   }
-  .item-row {
-    display: flex;
-    justify-content: space-between;
-    padding-left: 3.5mm;
-    margin-top: 1px;
-  }
   .item-qty {
     font-size: 10.5px;
     color: #444;
+    padding-left: 3.5mm;
+    margin-top: 1px;
   }
   .item-amount {
     font-size: 11.5px;
-    font-weight: 700;
+    font-weight: 800;
     color: #000;
     text-align: right;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   /* Summary Row */
