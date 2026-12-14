@@ -52,10 +52,43 @@ function formatIDR(val: number): string {
   return 'Rp ' + Math.round(val).toLocaleString('id-ID');
 }
 
+const APRIORI_UI_PARAMS_KEY = 'pos_apriori_ui_params_v1';
+
+function loadSavedAprioriUiParams(): { minSupportPct: number; minConfidencePct: number } {
+  try {
+    const raw = localStorage.getItem(APRIORI_UI_PARAMS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const sup = Number(parsed?.minSupportPct);
+      const conf = Number(parsed?.minConfidencePct);
+      if (Number.isFinite(sup) && sup >= 1 && sup <= 30 && Number.isFinite(conf) && conf >= 10 && conf <= 90) {
+        return { minSupportPct: sup, minConfidencePct: conf };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const pub = loadPublishedAprioriConfig();
+  if (pub && Number.isFinite(pub.minSupportPct) && Number.isFinite(pub.minConfidencePct)) {
+    return { minSupportPct: pub.minSupportPct, minConfidencePct: pub.minConfidencePct };
+  }
+  return { minSupportPct: 3, minConfidencePct: 30 };
+}
+
 export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
-  // Parameter State (selaras rentang uji Bab III: Min. Support 2–10%, Min. Confidence 20–80%)
-  const [minSupportPct, setMinSupportPct] = useState<number>(3);
-  const [minConfidencePct, setMinConfidencePct] = useState<number>(30);
+  // Parameter State (persisten di localStorage & sinkron dengan konfigurasi aktif PostgreSQL)
+  const initialUiParams = useMemo(() => loadSavedAprioriUiParams(), []);
+  const [minSupportPct, setMinSupportPct] = useState<number>(initialUiParams.minSupportPct);
+  const [minConfidencePct, setMinConfidencePct] = useState<number>(initialUiParams.minConfidencePct);
+  const hydratedFromServerRef = React.useRef<boolean>(Boolean(localStorage.getItem(APRIORI_UI_PARAMS_KEY)));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(APRIORI_UI_PARAMS_KEY, JSON.stringify({ minSupportPct, minConfidencePct }));
+    } catch {
+      // ignore
+    }
+  }, [minSupportPct, minConfidencePct]);
   const [timeFilter, setTimeFilter] = useState<'all' | '30' | '7'>('all');
   const [cutoffStart, setCutoffStart] = useState<string>('');
   const [cutoffEnd, setCutoffEnd] = useState<string>('');
@@ -157,6 +190,13 @@ export const AprioriAnalyticsTab: React.FC<Props> = ({ sales, products }) => {
         if (res.publishedConfig) {
           setPublishedInfo(res.publishedConfig);
           savePublishedAprioriConfig(res.publishedConfig);
+          if (!hydratedFromServerRef.current) {
+            hydratedFromServerRef.current = true;
+            const pSup = Number(res.publishedConfig.minSupportPct);
+            const pConf = Number(res.publishedConfig.minConfidencePct);
+            if (Number.isFinite(pSup) && pSup >= 1 && pSup <= 30) setMinSupportPct(pSup);
+            if (Number.isFinite(pConf) && pConf >= 10 && pConf <= 90) setMinConfidencePct(pConf);
+          }
         }
         if (res.adoptionStats) {
           setAdoptionStats(res.adoptionStats);
