@@ -30,7 +30,7 @@ export const recordStockMutation = (
   documentNo: string,
   lines: MutationLine[],
   note?: string,
-  meta?: { customerId?: string; customerName?: string }
+  meta?: { customerId?: string; customerName?: string; skipStockUpdate?: boolean }
 ): Promise<void> | undefined => {
   const valid = lines.filter(l => l.qty !== 0);
   if (valid.length === 0) return undefined;
@@ -80,6 +80,6 @@ export const recordStockMutation = (
     note,
     customerId: meta?.customerId,
     customerName: meta?.customerName,
-    skipStockUpdate: true,
+    skipStockUpdate: Boolean(meta?.skipStockUpdate),
   } as any);
 };

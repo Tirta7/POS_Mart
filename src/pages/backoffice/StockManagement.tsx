@@ -548,14 +548,16 @@ const StockManagement: React.FC = () => {
         if (hasVariants && origVariants.length === 0 && original.stock !== 0) {
           await recordStockMutation('ADJUSTMENT', docNo,
             [{ productId: original.id, qty: -original.stock, purchasePrice: baseCost, name: cleanName, unit }],
-            'Konversi stok produk ke varian');
+            'Konversi stok produk ke varian',
+            { skipStockUpdate: true });
         }
         // b. Varian yang dihapus: nol-kan stoknya lebih dulu agar tercatat di Mutasi Stok
         const removed = origVariants.filter(v => !keptIds.has(v.id) && v.stock !== 0);
         if (removed.length > 0) {
           await recordStockMutation('ADJUSTMENT', docNo,
             removed.map(v => ({ productId: original.id, variantId: v.id, variantName: v.name, qty: -v.stock, purchasePrice: baseCost, name: cleanName, unit })),
-            'Varian dihapus via Edit Master Data');
+            'Varian dihapus via Edit Master Data',
+            { skipStockUpdate: true });
         }
 
         // c. Siapkan payload data produk baru
@@ -664,13 +666,13 @@ const StockManagement: React.FC = () => {
                 }
               }
               if (varLines.length > 0) {
-                await recordStockMutation('ADJUSTMENT', docNo, varLines, `Koreksi stok varian via Edit Master Data`);
+                await recordStockMutation('ADJUSTMENT', docNo, varLines, `Koreksi stok varian via Edit Master Data`, { skipStockUpdate: true });
               }
             } else {
               const diffQty = totalQty - original.stock;
               if (diffQty !== 0) {
                 const lines: MutationLine[] = [{ productId: original.id, qty: diffQty, purchasePrice: baseCost, name: cleanName, unit }];
-                await recordStockMutation('ADJUSTMENT', docNo, lines, `Koreksi stok via Edit Master Data (${original.stock} → ${totalQty} ${unit})`);
+                await recordStockMutation('ADJUSTMENT', docNo, lines, `Koreksi stok via Edit Master Data (${original.stock} → ${totalQty} ${unit})`, { skipStockUpdate: true });
               }
             }
           } catch (bgErr) {
