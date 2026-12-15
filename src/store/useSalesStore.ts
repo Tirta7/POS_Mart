@@ -38,13 +38,20 @@ export const useSalesStore = create<SalesState>()(
                 
                 let parsedDiscount: number | undefined = t.discount != null ? Number(t.discount) : undefined;
                 let parsedShipping: number | undefined = t.shipping_cost != null ? Number(t.shipping_cost) : undefined;
+                let parsedTendered: number | undefined = t.tendered != null ? Number(t.tendered) : undefined;
+                let parsedChange: number | undefined = t.change != null ? Number(t.change) : undefined;
 
-                // Ekstrak metadata diskon & ongkir jika tersimpan dalam notes [DISCOUNT:xxx] [SHIPPING:xxx]
+                // Ekstrak metadata diskon, ongkir, uang diterima & kembalian jika tersimpan dalam notes
                 if (t.notes) {
-                  const dMatch = String(t.notes).match(/\[(?:DISCOUNT|DISKON):(\d+)\]/i);
+                  const notesStr = String(t.notes);
+                  const dMatch = notesStr.match(/\[(?:DISCOUNT|DISKON):(\d+)\]/i);
                   if (dMatch) parsedDiscount = Number(dMatch[1]);
-                  const sMatch = String(t.notes).match(/\[(?:SHIPPING|ONGKIR):(\d+)\]/i);
+                  const sMatch = notesStr.match(/\[(?:SHIPPING|ONGKIR):(\d+)\]/i);
                   if (sMatch) parsedShipping = Number(sMatch[1]);
+                  const tMatch = notesStr.match(/\[(?:TENDERED|BAYAR):(\d+)\]/i);
+                  if (tMatch) parsedTendered = Number(tMatch[1]);
+                  const cMatch = notesStr.match(/\[(?:CHANGE|KEMBALIAN):(\d+)\]/i);
+                  if (cMatch) parsedChange = Number(cMatch[1]);
                 }
 
                 // Fallback cerdas: jika belum ada diskon dan itemsSubtotal > total_amount
@@ -52,6 +59,10 @@ export const useSalesStore = create<SalesState>()(
                 if (parsedDiscount === undefined && itemsSubtotal > totalNum) {
                   parsedDiscount = itemsSubtotal - totalNum;
                 }
+                const effectiveTendered = parsedTendered != null ? parsedTendered : totalNum;
+                const effectiveChange = parsedChange != null
+                  ? parsedChange
+                  : Math.max(0, effectiveTendered - totalNum);
 
                 return {
                   id: t.receipt_number,
@@ -63,8 +74,8 @@ export const useSalesStore = create<SalesState>()(
                   tax: t.tax != null ? Number(t.tax) : 0, 
                   rounding: t.rounding != null ? Number(t.rounding) : 0,
                   paymentMethod: t.payment_method,
-                  tendered: t.tendered != null ? Number(t.tendered) : totalNum, 
-                  change: t.change != null ? Number(t.change) : 0,
+                  tendered: effectiveTendered, 
+                  change: effectiveChange,
                   customerId: t.customer_id,
                   customerName: t.customer_name || 'Umum (Guest)',
                   employeeId: t.cashier_id,
@@ -138,6 +149,17 @@ export const useSalesStore = create<SalesState>()(
 
         // 3. Kirim ke Backend API (SaaS)
         try {
+          // Sisipkan metadata [TENDERED:xxx] & [CHANGE:xxx] ke notes agar persisten di PostgreSQL tanpa migrasi skema
+          const baseNotes = (sale.notes || '')
+            .replace(/\[(?:TENDERED|CHANGE|BAYAR|KEMBALIAN):\d+\]/gi, '')
+            .trim();
+          const payMetaTags: string[] = [];
+          const tenderedVal = sale.tendered != null ? Math.round(Number(sale.tendered)) : null;
+          const changeVal = sale.change != null ? Math.max(0, Math.round(Number(sale.change))) : null;
+          if (tenderedVal != null && tenderedVal >= 0) payMetaTags.push(`[TENDERED:${tenderedVal}]`);
+          if (changeVal != null && changeVal >= 0) payMetaTags.push(`[CHANGE:${changeVal}]`);
+          const combinedNotes = [baseNotes, ...payMetaTags].filter(Boolean).join(' | ') || null;
+
           const apiPayload = {
             receipt_number: sale.id,
             total_amount: sale.total,
@@ -145,7 +167,7 @@ export const useSalesStore = create<SalesState>()(
             payment_status: sale.paymentStatus || (sale.paymentMethod === 'TEMPO' ? 'UNPAID' : 'PAID'),
             paid_amount: sale.paidAmount != null ? sale.paidAmount : (sale.paymentMethod === 'TEMPO' ? 0 : sale.total),
             due_date: sale.dueDate || null,
-            notes: sale.notes || null,
+            notes: combinedNotes,
             cashier_id: sale.employeeId || 'cashier-1',
             cashier_name: sale.employeeName || 'Unknown',
             customer_id: sale.customerId || null,

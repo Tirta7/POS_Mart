@@ -574,6 +574,7 @@ export const buildReceiptEscPos = async (
     const cleanEscNote = String(sale.notes)
       .replace(/\[(?:DISCOUNT|DISKON):\d+\]/gi, '')
       .replace(/\[(?:SHIPPING|ONGKIR):\d+\]/gi, '')
+      .replace(/\[(?:TENDERED|CHANGE|BAYAR|KEMBALIAN):\d+\]/gi, '')
       .replace(/\[ACC:[^\]]+\]/gi, '')
       .split('|')
       .map(s => s.trim())

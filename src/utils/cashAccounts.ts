@@ -287,6 +287,23 @@ export function computeAccountsLedger(
     const txDate = toYmd(s.date);
     if (targetAcc.startDate && txDate && txDate < targetAcc.startDate) continue;
 
+    const fullInvoiceNo = (s as any).receiptNumber || (s as any).receiptNo || s.id;
+    const notesStr = String((s as any).notes || '');
+    const tMatch = notesStr.match(/\[(?:TENDERED|BAYAR):(\d+)\]/i);
+    const cMatch = notesStr.match(/\[(?:CHANGE|KEMBALIAN):(\d+)\]/i);
+    const tenderedVal = s.tendered != null ? Number(s.tendered) : (tMatch ? Number(tMatch[1]) : paid);
+    const changeVal = s.change != null ? Math.max(0, Number(s.change)) : (cMatch ? Number(cMatch[1]) : Math.max(0, tenderedVal - paid));
+
+    const noteParts: string[] = [];
+    if (s.customerName) noteParts.push(`Pelanggan: ${s.customerName}`);
+    if (mKey === 'TUNAI') {
+      if (changeVal > 0) {
+        noteParts.push(`Diterima Rp ${Math.round(tenderedVal).toLocaleString('id-ID')} • Kembali Rp ${Math.round(changeVal).toLocaleString('id-ID')}`);
+      } else {
+        noteParts.push('Uang Pas');
+      }
+    }
+
     rawEvents.push({
       id: `SALE-${s.id}`,
       date: txDate,
@@ -294,8 +311,8 @@ export function computeAccountsLedger(
       accountId: targetAcc.id,
       accountName: targetAcc.name,
       source: 'PENJUALAN',
-      title: `Penjualan ${(s as any).receiptNumber || (s as any).receiptNo || s.id.slice(0, 8)} (${s.paymentMethod || mKey})`,
-      note: s.customerName ? `Pelanggan: ${s.customerName}` : undefined,
+      title: `Penjualan ${fullInvoiceNo} (${s.paymentMethod || mKey})`,
+      note: noteParts.length > 0 ? noteParts.join(' • ') : undefined,
       credit: paid,
       debit: 0,
     });

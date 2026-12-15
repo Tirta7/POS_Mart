@@ -11,10 +11,10 @@ interface InventoryState {
   fetchCategories: () => Promise<void>;
   transactions: StockTransaction[];
   categories: string[];
-  addProduct: (product: Product, options?: { silent?: boolean }) => Promise<Product>;
+  addProduct: (product: Product, options?: { silent?: boolean; throwOnError?: boolean }) => Promise<Product>;
   deleteProduct: (id: string) => Promise<DeleteProductResult>;
   setProductActive: (id: string, active: boolean) => Promise<boolean>;
-  updateProduct: (oldId: string, product: Product, options?: { silent?: boolean }) => Promise<Product | void>;
+  updateProduct: (oldId: string, product: Product, options?: { silent?: boolean; suppressAlert?: boolean }) => Promise<Product | void>;
   updateProductStock: (productId: string, qty: number) => void;
   reserveStock: (productId: string, qty: number, variantId?: string) => void;
   releaseReservedStock: (productId: string, qty: number, variantId?: string) => void;
@@ -190,10 +190,19 @@ export const useInventoryStore = create<InventoryState>()(
             }
             return newProd;
           }
-        } catch(err) {
-          console.error(err);
+          const errBody = await res.json().catch(() => ({}));
+          const errMsg = errBody?.error || errBody?.message || `Server menolak produk (HTTP ${res.status})`;
+          console.error('addProduct server error:', res.status, errMsg);
+          if (options?.throwOnError) {
+            throw new Error(errMsg);
+          }
+        } catch(err: any) {
+          console.error('addProduct error:', err);
+          if (options?.throwOnError) {
+            throw err instanceof Error ? err : new Error(String(err || 'Gagal menghubungi server'));
+          }
         }
-        return product; // fallback
+        return product; // fallback untuk pemanggil non-strict
       },
       
       deleteProduct: async (id) => {
@@ -254,12 +263,14 @@ export const useInventoryStore = create<InventoryState>()(
             const err = await res.json().catch(() => ({ error: 'Gagal memperbarui produk di server' }));
             console.error('Update product error:', err);
             const errMsg = err.error || 'Server error saat menyimpan produk';
-            alert(`Gagal menyimpan perubahan: ${errMsg}`);
+            if (!options?.suppressAlert) {
+              alert(`Gagal menyimpan perubahan: ${errMsg}`);
+            }
             throw new Error(errMsg);
           }
         } catch(err: any) {
           console.error(err);
-          if (!err.message?.includes('Gagal menyimpan')) {
+          if (!options?.suppressAlert && !err.message?.includes('Gagal menyimpan')) {
             alert('Terjadi kesalahan jaringan saat memperbarui produk');
           }
           throw err;

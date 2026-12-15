@@ -403,11 +403,56 @@ const Reports: React.FC = () => {
   const netProfitAfterExpenses = totalProfit - totalAllExpenses;
   const marginPct = totalSubtotal > 0 ? (netProfitAfterExpenses / totalSubtotal) * 100 : 0;
 
-  // Filtered Totals for Table Footer
+  // Helper resolusi nama rekening / kas tujuan dari tag [ACC:id] atau default akun berdasarkan metode bayar
+  const resolveSaleAccountLabel = (sale: any): string => {
+    const notesStr = String(sale.notes || '');
+    const accMatch = notesStr.match(/\[ACC:([^\]]+)\]/i);
+    if (accMatch) {
+      const accId = accMatch[1].trim();
+      const found = cashAccounts.find(a => a.id === accId || a.name.toLowerCase() === accId.toLowerCase());
+      if (found) return found.name;
+      return accId;
+    }
+    const method = (sale.paymentMethod || 'TUNAI').toUpperCase();
+    if (method === 'TUNAI') {
+      const cashAcc = cashAccounts.find(a => a.type === 'CASH') || cashAccounts[0];
+      return cashAcc ? cashAcc.name : 'Kas Laci Tunai';
+    }
+    if (method === 'QRIS' || method === 'TRANSFER' || method === 'DEBIT' || method === 'DEBIT/EDC') {
+      const bankAcc = cashAccounts.find(a => a.type === 'BANK') || cashAccounts.find(a => a.type === 'EWALLET') || cashAccounts[0];
+      return bankAcc ? bankAcc.name : 'Rekening Bank';
+    }
+    return '-';
+  };
+
+  // Filtered Totals for Table Footer (termasuk rekap metode bayar, modal HPP, tunai diterima & kembalian)
   const filteredTotals = useMemo(() => {
-    const rev = filteredSales.reduce((sum, s) => sum + (s.total || s.subtotal || 0), 0);
-    const prof = filteredSales.reduce((sum, s) => sum + s.profitMargin, 0);
-    return { rev, prof };
+    const rev = filteredSales.reduce((sum, s) => sum + (s.status === 'VOID' ? 0 : (s.total || s.subtotal || 0)), 0);
+    const prof = filteredSales.reduce((sum, s) => sum + (s.status === 'VOID' ? 0 : s.profitMargin), 0);
+    const totalCost = Math.max(0, rev - prof);
+    let totalTenderedCash = 0;
+    let totalChangeCash = 0;
+    let cashCount = 0;
+    const byMethod: Record<string, { total: number; count: number }> = {};
+
+    for (const s of filteredSales) {
+      if (s.status === 'VOID') continue;
+      const effTotal = s.total || s.subtotal || 0;
+      const methodKey = (s.paymentMethod || 'TUNAI').toUpperCase();
+      if (!byMethod[methodKey]) byMethod[methodKey] = { total: 0, count: 0 };
+      byMethod[methodKey].total += effTotal;
+      byMethod[methodKey].count += 1;
+
+      if (methodKey === 'TUNAI' && s.paymentStatus !== 'UNPAID') {
+        const tendered = s.tendered != null ? Number(s.tendered) : effTotal;
+        const change = s.change != null ? Math.max(0, Number(s.change)) : Math.max(0, tendered - effTotal);
+        totalTenderedCash += tendered;
+        totalChangeCash += change;
+        cashCount += 1;
+      }
+    }
+    const netCashIn = Math.max(0, totalTenderedCash - totalChangeCash);
+    return { rev, prof, totalCost, totalTenderedCash, totalChangeCash, netCashIn, cashCount, byMethod };
   }, [filteredSales]);
 
   // Low Stock Items
@@ -1113,7 +1158,7 @@ const Reports: React.FC = () => {
                     <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', width: '170px' }}>PELANGGAN</th>
                     <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>ITEMS DIBELI</th>
                     <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'center', width: '120px' }}>METODE</th>
-                    <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'right', width: '140px' }}>TOTAL OMZET</th>
+                    <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'right', width: '190px' }}>TOTAL & PEMBAYARAN</th>
                     <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'right', width: '150px' }}>LABA BERSIH</th>
                     <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'center', width: '90px' }}>STATUS</th>
                     <th style={{ padding: '12px 16px', color: '#64748b', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', textAlign: 'center', width: '130px' }}>AKSI</th>
@@ -1186,19 +1231,18 @@ const Reports: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* Kasir */}
-                          <td style={{ padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {/* Kasir (ringkas tanpa UUID panjang agar kolom Aksi tidak terpotong) */}
+                          <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
                               <div style={{
-                                width: '26px', height: '26px', borderRadius: '50%',
-                                background: '#e0e7ff', color: '#4338ca', fontWeight: 800, fontSize: '11px',
+                                width: '24px', height: '24px', borderRadius: '50%',
+                                background: '#e0e7ff', color: '#4338ca', fontWeight: 800, fontSize: '10.5px',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
                               }}>
                                 {initials(cashier)}
                               </div>
-                              <div>
-                                <div style={{ fontWeight: 700, fontSize: '12.5px', color: '#0f172a' }}>{cashier}</div>
-                                <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>{sale.employeeId || 'ID #Kasir'}</div>
+                              <div style={{ fontWeight: 700, fontSize: '12px', color: '#0f172a', maxWidth: '115px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={`${cashier}${sale.employeeId ? ` (${sale.employeeId})` : ''}`}>
+                                {cashier}
                               </div>
                             </div>
                           </td>
@@ -1298,31 +1342,76 @@ const Reports: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* Metode Bayar */}
-                          <td style={{ padding: '12px 16px', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                            <span style={{
-                              background: methodColor.bg, color: methodColor.text, border: `1px solid ${methodColor.border}`,
-                              padding: '3px 10px', borderRadius: '999px', fontSize: '11px', fontWeight: 800
-                            }}>
-                              {sale.paymentMethod || 'TUNAI'}
-                            </span>
-                          </td>
-
-                          {/* Total Omzet */}
-                          <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <div style={{ fontWeight: 900, fontSize: '13.5px', color: '#0f172a' }}>
-                              {formatIDR(sale.total || sale.subtotal || 0)}
+                          {/* Metode Bayar + Tujuan Rekening / Kas */}
+                          <td style={{ padding: '12px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
+                              <span style={{
+                                background: methodColor.bg, color: methodColor.text, border: `1px solid ${methodColor.border}`,
+                                padding: '3px 10px', borderRadius: '999px', fontSize: '11px', fontWeight: 800
+                              }}>
+                                {sale.paymentMethod || 'TUNAI'}
+                              </span>
+                              {sale.status !== 'VOID' && (sale.paymentMethod || '').toUpperCase() !== 'TEMPO' && (
+                                <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600, maxWidth: '110px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={`Masuk ke: ${resolveSaleAccountLabel(sale)}`}>
+                                  → {resolveSaleAccountLabel(sale)}
+                                </span>
+                              )}
                             </div>
                           </td>
 
-                          {/* Laba Bersih */}
+                          {/* Total Omzet & Rincian Bayar / Kembalian */}
                           <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <div style={{ fontWeight: 900, fontSize: '13px', color: '#16a34a' }}>
-                              +{formatIDR(sale.profitMargin || 0)}
-                            </div>
-                            <div style={{ fontSize: '10.5px', color: '#059669', fontWeight: 700 }}>
-                              Margin {marginPercent.toFixed(1)}%
-                            </div>
+                            {(() => {
+                              const effTotal = sale.total || sale.subtotal || 0;
+                              const isCashSale = (sale.paymentMethod || 'TUNAI').toUpperCase() === 'TUNAI';
+                              const tenderedVal = sale.tendered != null ? Number(sale.tendered) : effTotal;
+                              const changeVal = sale.change != null ? Math.max(0, Number(sale.change)) : Math.max(0, tenderedVal - effTotal);
+                              return (
+                                <>
+                                  <div style={{ fontWeight: 900, fontSize: '13.5px', color: '#0f172a' }}>
+                                    {formatIDR(effTotal)}
+                                  </div>
+                                  {sale.status !== 'VOID' && isCashSale && sale.paymentStatus !== 'UNPAID' && (
+                                    <div style={{ fontSize: '10.5px', color: '#475569', marginTop: '2px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px' }}>
+                                      <span>Diterima: <strong style={{ color: '#0f172a' }}>{formatIDR(tenderedVal)}</strong></span>
+                                      {changeVal > 0 ? (
+                                        <span style={{ color: '#d97706', fontWeight: 800 }}>
+                                          Kembali: {formatIDR(changeVal)}
+                                        </span>
+                                      ) : (
+                                        <span style={{ color: '#16a34a', fontWeight: 700 }}>Uang Pas (Rp 0)</span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {sale.status !== 'VOID' && !isCashSale && sale.paymentStatus !== 'UNPAID' && sale.paymentStatus !== 'PARTIAL' && (
+                                    <div style={{ fontSize: '10.5px', color: '#0284c7', fontWeight: 700, marginTop: '2px' }}>
+                                      Dibayar Penuh
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </td>
+
+                          {/* Laba Bersih & Modal (HPP) */}
+                          <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {(() => {
+                              const effTot = sale.total || sale.subtotal || 0;
+                              const hppCost = Math.max(0, effTot - (sale.profitMargin || 0));
+                              return (
+                                <>
+                                  <div style={{ fontWeight: 900, fontSize: '13px', color: '#16a34a' }}>
+                                    +{formatIDR(sale.profitMargin || 0)}
+                                  </div>
+                                  <div style={{ fontSize: '10px', color: '#059669', fontWeight: 700 }}>
+                                    Margin {marginPercent.toFixed(1)}%
+                                  </div>
+                                  <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
+                                    Modal: {formatIDR(hppCost)}
+                                  </div>
+                                </>
+                              );
+                            })()}
                           </td>
 
                           {/* Status */}
@@ -1459,20 +1548,57 @@ const Reports: React.FC = () => {
               </table>
             </div>
 
-            {/* Desktop Table Summary Footer */}
+            {/* Desktop Table Summary Footer: Omzet, Modal, Laba, Arus Kas Tunai, & Pecahan Metode Bayar */}
             {filteredSales.length > 0 && (
               <div style={{
                 padding: '12px 18px', borderTop: '1px solid #e2e8f0', background: '#f8fafc',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px', color: '#64748b'
+                display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: '#64748b'
               }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-                  <span style={{ fontWeight: 800, color: '#0f172a' }}>Ringkasan Sesi:</span>
-                  <span>Total Omzet: <strong style={{ color: '#0f172a' }}>{formatIDR(filteredTotals.rev)}</strong></span>
-                  <span>Total Laba: <strong style={{ color: '#16a34a' }}>+{formatIDR(filteredTotals.prof)}</strong></span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 800, color: '#0f172a' }}>Ringkasan Sesi:</span>
+                    <span>Total Omzet: <strong style={{ color: '#0f172a' }}>{formatIDR(filteredTotals.rev)}</strong></span>
+                    <span>Total Modal (HPP): <strong style={{ color: '#475569' }}>{formatIDR(filteredTotals.totalCost)}</strong></span>
+                    <span>Total Laba: <strong style={{ color: '#16a34a' }}>+{formatIDR(filteredTotals.prof)}</strong></span>
+                    {filteredTotals.cashCount > 0 && (
+                      <>
+                        <span style={{ color: '#cbd5e1' }}>|</span>
+                        <span>Tunai Diterima: <strong style={{ color: '#0f172a' }}>{formatIDR(filteredTotals.totalTenderedCash)}</strong></span>
+                        <span>Kembalian: <strong style={{ color: '#d97706' }}>{formatIDR(filteredTotals.totalChangeCash)}</strong></span>
+                        <span>Kas Tunai Bersih: <strong style={{ color: '#0284c7' }}>{formatIDR(filteredTotals.netCashIn)}</strong></span>
+                      </>
+                    )}
+                  </div>
+                  <span style={{ fontWeight: 700, color: '#334155' }}>
+                    {filteredSales.length} Transaksi Selesai
+                  </span>
                 </div>
-                <span style={{ fontWeight: 700, color: '#334155' }}>
-                  {filteredSales.length} Transaksi Selesai
-                </span>
+
+                {/* Pecahan Rekap per Metode Bayar (agar selisih Omzet vs Tunai 100% transparan) */}
+                {Object.keys(filteredTotals.byMethod).length > 0 && (
+                  <div style={{
+                    display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap',
+                    paddingTop: '6px', borderTop: '1px dashed #e2e8f0'
+                  }}>
+                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                      Rekap per Metode:
+                    </span>
+                    {Object.entries(filteredTotals.byMethod).map(([method, info]) => (
+                      <span
+                        key={method}
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', gap: '5px',
+                          background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '999px',
+                          padding: '2px 10px', fontSize: '11px', color: '#334155', fontWeight: 600
+                        }}
+                      >
+                        <strong style={{ color: '#0f172a' }}>{method}</strong>
+                        <span>({info.count} nota):</span>
+                        <strong style={{ color: method === 'TUNAI' ? '#059669' : '#2563eb' }}>{formatIDR(info.total)}</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1844,6 +1970,19 @@ const Reports: React.FC = () => {
                           <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
                             {formatIDR(sale.total || sale.subtotal)}
                           </div>
+                          {sale.status !== 'VOID' && (sale.paymentMethod || 'TUNAI').toUpperCase() === 'TUNAI' && sale.paymentStatus !== 'UNPAID' && (() => {
+                            const effT = sale.total || sale.subtotal || 0;
+                            const tend = sale.tendered != null ? Number(sale.tendered) : effT;
+                            const chg = sale.change != null ? Math.max(0, Number(sale.change)) : Math.max(0, tend - effT);
+                            return (
+                              <div style={{ fontSize: '10.5px', color: '#475569', marginTop: '2px' }}>
+                                Diterima: <strong>{formatIDR(tend)}</strong> •{' '}
+                                <strong style={{ color: chg > 0 ? '#d97706' : '#16a34a' }}>
+                                  Kembali: {formatIDR(chg)}
+                                </strong>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -3147,20 +3286,69 @@ const Reports: React.FC = () => {
                       }}>
                         <div>
                           <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a' }}>TOTAL AKHIR TRANSAKSI</div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>Metode: <strong>{selectedSaleDetail.paymentMethod || 'TUNAI'}</strong></div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            Metode: <strong>{selectedSaleDetail.paymentMethod || 'TUNAI'}</strong>
+                            {selectedSaleDetail.status !== 'VOID' && (selectedSaleDetail.paymentMethod || '').toUpperCase() !== 'TEMPO' && (
+                              <> • Masuk ke: <strong style={{ color: '#0284c7' }}>{resolveSaleAccountLabel(selectedSaleDetail)}</strong></>
+                            )}
+                          </div>
                         </div>
-                        <div style={{ fontSize: '24px', fontWeight: 900, color: '#0f172a' }}>
-                          {formatIDR(effTotal)}
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: '24px', fontWeight: 900, color: '#0f172a' }}>
+                            {formatIDR(effTotal)}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                            Modal (HPP): <strong>{formatIDR(Math.max(0, effTotal - (selectedSaleDetail.profitMargin || 0)))}</strong> • Laba: <strong style={{ color: '#16a34a' }}>+{formatIDR(selectedSaleDetail.profitMargin || 0)}</strong>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Rincian Tambahan Pembayaran Tunai */}
-                      {selectedSaleDetail.paymentMethod === 'TUNAI' && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #e2e8f0', paddingTop: '8px', fontSize: '12px', color: '#64748b' }}>
-                          <span>Uang Tunai Diterima: <strong>{formatIDR(selectedSaleDetail.tendered || effTotal)}</strong></span>
-                          <span>Kembalian: <strong style={{ color: '#16a34a' }}>{formatIDR(selectedSaleDetail.change || 0)}</strong></span>
-                        </div>
-                      )}
+                      {/* Rincian Arus Kas & Pembayaran Detail */}
+                      {selectedSaleDetail.status !== 'VOID' && selectedSaleDetail.paymentStatus !== 'UNPAID' && (() => {
+                        const isCashDetail = (selectedSaleDetail.paymentMethod || 'TUNAI').toUpperCase() === 'TUNAI';
+                        const tenderedDetail = isCashDetail
+                          ? (selectedSaleDetail.tendered != null ? Number(selectedSaleDetail.tendered) : effTotal)
+                          : effTotal;
+                        const changeDetail = isCashDetail
+                          ? (selectedSaleDetail.change != null ? Math.max(0, Number(selectedSaleDetail.change)) : Math.max(0, tenderedDetail - effTotal))
+                          : 0;
+                        const netInDetail = Math.max(0, tenderedDetail - changeDetail);
+                        return (
+                          <div style={{
+                            borderTop: '1px dashed #cbd5e1',
+                            paddingTop: '12px',
+                            marginTop: '6px',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(3, 1fr)',
+                            gap: '10px'
+                          }}>
+                            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px' }}>
+                              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+                                {isCashDetail ? 'Uang Tunai Diterima' : 'Nominal Dibayar'}
+                              </div>
+                              <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
+                                {formatIDR(tenderedDetail)}
+                              </div>
+                            </div>
+                            <div style={{ background: changeDetail > 0 ? '#fffbeb' : '#f8fafc', border: `1px solid ${changeDetail > 0 ? '#fde68a' : '#e2e8f0'}`, borderRadius: '10px', padding: '10px 12px' }}>
+                              <div style={{ fontSize: '10.5px', fontWeight: 700, color: changeDetail > 0 ? '#b45309' : '#64748b', textTransform: 'uppercase' }}>
+                                Uang Kembalian
+                              </div>
+                              <div style={{ fontSize: '16px', fontWeight: 900, color: changeDetail > 0 ? '#d97706' : '#16a34a', marginTop: '2px' }}>
+                                {formatIDR(changeDetail)}
+                              </div>
+                            </div>
+                            <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '10px', padding: '10px 12px' }}>
+                              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#047857', textTransform: 'uppercase' }}>
+                                Kas Bersih Masuk
+                              </div>
+                              <div style={{ fontSize: '16px', fontWeight: 900, color: '#059669', marginTop: '2px' }}>
+                                {formatIDR(netInDetail)}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </>
                 );

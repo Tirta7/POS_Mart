@@ -878,7 +878,10 @@ const StockManagement: React.FC = () => {
       return null;
     };
     // Proses per batch (4 item per batch) + silent store write agar posting puluhan/ratusan draf tidak bikin browser freeze atau DB tersedak
-    const pendingItems = items.filter((item) => Boolean(item.pending));
+    // Proteksi anti-mental: proses semua item draf yang belum ditandai pending === false, catat sukses vs gagal per item!
+    const pendingItems = items.filter((item) => item && item.pending !== false);
+    const succeededItems: any[] = [];
+    const failedItems: Array<{ item: any; reason: string }> = [];
     const BATCH_SIZE = 4;
     const live = useInventoryStore.getState().products;
     let processedCount = 0;
@@ -889,6 +892,7 @@ const StockManagement: React.FC = () => {
         setDraftToast(`Memposting draf: ${Math.min(start + chunk.length, pendingItems.length)} / ${pendingItems.length} item...`);
       }
       await Promise.all(chunk.map(async (item) => {
+      try {
       const existing = live.find(p => 
         p.id === item.id || 
         p.barcode === item.id || 
@@ -954,7 +958,7 @@ const StockManagement: React.FC = () => {
         // Mencegah Race Condition: Jangan update stok di sini! Biarkan Mutasi (recordStockMutation) 
         // yang melakukan INCREMENT secara atomic di sisi database.
         const { stock, variants: _v, ...payload } = { ...existing, purchasePrice: newPurchasePrice };
-        await updateProduct(existing.id, { ...payload, variants: variantsPayload } as any, { silent: true });
+        await updateProduct(existing.id, { ...payload, variants: variantsPayload } as any, { silent: true, suppressAlert: true });
 
         if (resolved.length > 0) {
           resolved.forEach(r => mutationLines.push({ productId: existing.id, variantId: r.id, variantName: r.name, qty: r.qty, purchasePrice: buyPrice, name: item.name, unit: item.unit }));
@@ -1005,7 +1009,7 @@ const StockManagement: React.FC = () => {
             sellingPrice: Number(dv.sellingPrice) > 0 ? Number(dv.sellingPrice) : undefined,
             wholesalePrice: Number(dv.wholesalePrice) > 0 ? Number(dv.wholesalePrice) : undefined,
           })),
-        }, { silent: true });
+        }, { silent: true, throwOnError: true });
         if (draftVariants.length > 0) {
           draftVariants.forEach(dv => mutationLines.push({ productId: createdProd.id, variantId: dv.id, variantName: dv.name, qty: Number(dv.qty) || 0, purchasePrice: buyPrice, name: item.name, unit: item.unit }));
         } else {
@@ -1022,6 +1026,12 @@ const StockManagement: React.FC = () => {
           });
         }
       }
+      succeededItems.push(item);
+      } catch (itemErr: any) {
+        const reason = itemErr?.message || 'Gagal tersimpan ke server database';
+        console.error(`Gagal posting item draf "${item?.name}":`, itemErr);
+        failedItems.push({ item, reason });
+      }
       }));
       processedCount += chunk.length;
       if (processedCount < pendingItems.length) {
@@ -1029,17 +1039,29 @@ const StockManagement: React.FC = () => {
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
     }
-    // Sinkronkan seluruh profil Visual AI dari draf yang diposting ke ID produk permanen di PostgreSQL
+    // Sinkronkan seluruh profil Visual AI dari draf yang berhasil diposting ke ID produk permanen di PostgreSQL
     if (visionProfilesToPersist.length > 0) {
       const updatedProfiles = await upsertManyVisionProfiles(visionProfilesToPersist);
       setVisionProfiles(updatedProfiles);
     }
-    // Mutasi stok: Barang Masuk (IN) per dokumen GR
-    await recordStockMutation('IN', docNo, mutationLines, 'Penerimaan Barang (GR)');
-    // Refresh katalog 1 kali di akhir setelah seluruh batch selesai (menggantikan 50+ re-render berulang)
+    // Mutasi stok: Barang Masuk (IN) per dokumen GR (hanya untuk item yang berhasil tersimpan!)
+    if (mutationLines.length > 0) {
+      await recordStockMutation('IN', docNo, mutationLines, 'Penerimaan Barang (GR)');
+    }
+    // Refresh katalog 1 kali di akhir setelah seluruh batch selesai
     await useInventoryStore.getState().fetchProducts();
-    setDraftToast(`Berhasil memposting ${pendingItems.length} item ke stok!`);
-    setTimeout(() => setDraftToast(null), 3500);
+
+    if (succeededItems.length > 0 && failedItems.length === 0) {
+      setDraftToast(`Berhasil memposting ${succeededItems.length} item ke stok!`);
+      setTimeout(() => setDraftToast(null), 3500);
+    } else if (succeededItems.length > 0 && failedItems.length > 0) {
+      setDraftToast(`Sebagian terposting: ${succeededItems.length} berhasil, ${failedItems.length} gagal (tetap aman di Draf).`);
+      setTimeout(() => setDraftToast(null), 5000);
+    } else {
+      setDraftToast(null);
+    }
+
+    return { succeededItems, failedItems };
   };
 
   const writePostedLog = (ref: string, items: any[]) => {
@@ -1059,35 +1081,68 @@ const StockManagement: React.FC = () => {
     localStorage.setItem('grPosted', JSON.stringify(existingLogs));
   };
 
-  // Posting dari drawer (item terpilih saja, bisa dari beberapa draf)
+  // Posting dari drawer (item terpilih saja, bisa dari beberapa draf) — ANTI-MENTAL: hanya hapus item yang benar-benar tersimpan!
   const handlePostFromDrawer = async (items: any[]): Promise<string> => {
     const ref = makeGrNumber();
-    await applyItemsToStock(items, ref);
-    writePostedLog(ref, items);
+    const { succeededItems, failedItems } = await applyItemsToStock(items, ref);
 
-    const postedIds = items.map(i => String(i.id));
-    await removeDraftItems(postedIds);
-    const ids = new Set(postedIds);
-    setSelectedIds(prev => prev.filter(id => !ids.has(id)));
+    if (succeededItems.length > 0) {
+      writePostedLog(ref, succeededItems);
+      const postedIds = succeededItems.map(i => String(i.id));
+      await removeDraftItems(postedIds);
+      const ids = new Set(postedIds);
+      setSelectedIds(prev => prev.filter(id => !ids.has(id)));
+    }
+
+    if (failedItems.length > 0) {
+      const detailLines = failedItems
+        .slice(0, 8)
+        .map((f, idx) => `${idx + 1}. ${f.item?.name || 'Item'} — ${f.reason}`)
+        .join('\n');
+      const moreText = failedItems.length > 8 ? `\n...dan ${failedItems.length - 8} item lainnya.` : '';
+      if (succeededItems.length === 0) {
+        throw new Error(`Semua item (${failedItems.length}) gagal diposting dan TETAP AMAN di Draf:\n${detailLines}${moreText}`);
+      } else {
+        alert(
+          `⚠️ ${succeededItems.length} item berhasil masuk ke stok, namun ${failedItems.length} item GAGAL diposting dan TETAP AMAN tersimpan di Draf (tidak hilang):\n\n${detailLines}${moreText}\n\nSilakan perbaiki item yang gagal di Draf lalu posting ulang.`
+        );
+      }
+    }
     return ref;
   };
 
-  // Posting seluruh draft
+  // Posting seluruh draft — ANTI-MENTAL: hanya hapus item yang benar-benar tersimpan di PostgreSQL!
   const handlePosting = async () => {
     if (draftItems.length === 0 || isSubmitting) return;
     setIsSubmitting(true);
     
     try {
-      await applyItemsToStock(draftItems, grNumber);
+      const { succeededItems, failedItems } = await applyItemsToStock(draftItems, grNumber);
 
-      setIsPosted(true);
-      writePostedLog(grNumber, draftItems);
-      // Kosongkan draft global
-      const emptyDraft: any[] = [];
-      saveDrafts(emptyDraft);
+      if (succeededItems.length > 0) {
+        writePostedLog(grNumber, succeededItems);
+        const postedIds = succeededItems.map(i => String(i.id));
+        if (failedItems.length === 0) {
+          setIsPosted(true);
+          saveDrafts([]);
+        } else {
+          await removeDraftItems(postedIds);
+        }
+      }
+
+      if (failedItems.length > 0) {
+        const detailLines = failedItems
+          .slice(0, 8)
+          .map((f, idx) => `${idx + 1}. ${f.item?.name || 'Item'} — ${f.reason}`)
+          .join('\n');
+        const moreText = failedItems.length > 8 ? `\n...dan ${failedItems.length - 8} item lainnya.` : '';
+        alert(
+          `⚠️ ${succeededItems.length} item berhasil diposting, namun ${failedItems.length} item GAGAL masuk ke database dan TETAP AMAN di Draf:\n\n${detailLines}${moreText}`
+        );
+      }
     } catch (err: any) {
       console.error('Error posting draf:', err);
-      alert(err?.message || 'Gagal memposting draf ke stok. Silakan coba lagi.');
+      alert(err?.message || 'Gagal memposting draf ke stok. Draf Anda tetap aman, silakan coba lagi.');
     } finally {
       setIsSubmitting(false);
     }
@@ -1142,12 +1197,10 @@ const StockManagement: React.FC = () => {
     const loadedVisionSigs = draftVisionSigs.length > 0 ? draftVisionSigs : (existingVision?.signatures || []);
     if (loadedVisionSigs.length > 0) {
       setPendingVisionSignatures(loadedVisionSigs);
-      setImageInputMode('vision_record');
     } else {
       setPendingVisionSignatures([]);
-    setExpiryDate('');
-      setImageInputMode('standard');
     }
+    setImageInputMode('standard');
     if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
       setIsVariantEnabled(true);
       setVariants(p.variants.map((v: any) => ({
@@ -5338,19 +5391,17 @@ const StockManagement: React.FC = () => {
               productId: target.id,
               productName: target.name,
               signatures,
-              thumbnail: thumbnail || target.image || undefined,
+              // Simpan profil AI tanpa menimpa foto thumbnail katalog produk (target.image)
+              thumbnail: target.image || thumbnail || undefined,
               updatedAt: new Date().toISOString(),
             });
             setVisionProfiles(nextProfiles);
-            if (thumbnail && (!target.image || !target.image.startsWith('data:image'))) {
-              updateProduct(target.id, { ...target, image: thumbnail } as any).catch(() => {});
-            }
-            setDraftToast(`Sampel Visual AI (${signatures.length} sudut) untuk "${target.name}" berhasil disimpan!`);
+            setDraftToast(`Sampel Visual AI (${signatures.length} sudut) untuk "${target.name}" berhasil disimpan! Thumbnail katalog tetap terjaga.`);
             setTimeout(() => setDraftToast(null), 3500);
             setQuickVisionProduct(null);
           } else {
+            // Hanya simpan sidik jari Visual AI; JANGAN menimpa foto thumbnail produk (image)
             setPendingVisionSignatures(signatures);
-            if (thumbnail) setImage(thumbnail);
           }
         }}
       />

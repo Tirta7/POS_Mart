@@ -493,24 +493,65 @@ export const exportMasterExcel = (data: ExportDataPayload, customName?: string) 
   setSheetCols(wsUsers, [6, 20, 18, 25, 16, 14, 20]);
   XLSX.utils.book_append_sheet(wb, wsUsers, 'Data Karyawan');
 
-  // 9. SHEET: TRANSAKSI PENJUALAN KASIR
-  const transactionRows = (data.transactions || []).map((t, idx) => ({
-    'No': idx + 1,
-    'No Nota / Struk': t.receipt_number,
-    'Tanggal Transaksi': t.created_at ? new Date(t.created_at).toLocaleString('id-ID') : '-',
-    'Pelanggan': t.customer_name || 'Umum (Guest)',
-    'Kasir': t.cashier_name || t.cashier_id,
-    'Cara Bayar': t.payment_method,
-    'Total Pembayaran (Rp)': t.total_amount,
-    'Jumlah Item Barang': t.items?.length || 0
-  }));
+  // 9. SHEET: TRANSAKSI PENJUALAN KASIR (lengkap dengan Uang Diterima, Kembalian, Kas Bersih, Modal HPP & Rekening Tujuan)
+  const accountNameById = new Map(cashAccountsList.map(a => [a.id, a.name]));
+  const productCostById = new Map((data.products || []).map((p: any) => [p.id, parseNumber(p.purchasePrice ?? p.purchase_price, 0)]));
+  const transactionRows = (data.transactions || []).map((t: any, idx: number) => {
+    const receiptNo = t.receipt_number || t.id || '-';
+    const rawDate = t.created_at || t.date;
+    const totalAmt = parseNumber(t.total_amount ?? t.total ?? t.subtotal, 0);
+    const method = (t.payment_method || t.paymentMethod || 'TUNAI').toUpperCase();
+    const notesStr = String(t.notes || '');
+    const tMatch = notesStr.match(/\[(?:TENDERED|BAYAR):(\d+)\]/i);
+    const cMatch = notesStr.match(/\[(?:CHANGE|KEMBALIAN):(\d+)\]/i);
+    const accMatch = notesStr.match(/\[ACC:([^\]]+)\]/i);
+
+    const tenderedVal = t.tendered != null ? parseNumber(t.tendered, totalAmt) : (tMatch ? Number(tMatch[1]) : totalAmt);
+    const changeVal = t.change != null ? Math.max(0, parseNumber(t.change, 0)) : (cMatch ? Number(cMatch[1]) : Math.max(0, tenderedVal - totalAmt));
+    const netCash = method === 'TEMPO' ? parseNumber(t.paid_amount ?? t.paidAmount, 0) : Math.max(0, tenderedVal - changeVal);
+
+    let accLabel = '-';
+    if (accMatch) {
+      accLabel = accountNameById.get(accMatch[1].trim()) || accMatch[1].trim();
+    } else if (method === 'TUNAI') {
+      accLabel = cashAccountsList.find(a => a.type === 'CASH')?.name || cashAccountsList[0]?.name || 'Kas Laci Tunai';
+    } else if (method !== 'TEMPO') {
+      accLabel = cashAccountsList.find(a => a.type === 'BANK')?.name || cashAccountsList.find(a => a.type === 'EWALLET')?.name || cashAccountsList[0]?.name || 'Rekening Bank';
+    }
+
+    const totalHpp = (t.items || []).reduce((acc: number, it: any) => {
+      const pid = it.product_id || it.productId;
+      const qty = parseNumber(it.quantity ?? it.qty, 0);
+      const mult = parseNumber(it.tier_multiplier ?? it.tierMultiplier, 1);
+      const unitCost = productCostById.get(pid) || 0;
+      return acc + Math.round(unitCost * qty * mult);
+    }, 0);
+    const estProfit = Math.max(0, totalAmt - totalHpp);
+
+    return {
+      'No': idx + 1,
+      'No Nota / Struk': receiptNo,
+      'Tanggal Transaksi': rawDate ? new Date(rawDate).toLocaleString('id-ID') : '-',
+      'Pelanggan': t.customer_name || t.customerName || 'Umum (Guest)',
+      'Kasir': t.cashier_name || t.employeeName || t.cashier_id || t.employeeId || 'Kasir',
+      'Metode Bayar': method,
+      'Tujuan Rekening / Kas': accLabel,
+      'Total Tagihan (Rp)': totalAmt,
+      'Uang Diterima (Rp)': method === 'TEMPO' ? parseNumber(t.paid_amount ?? t.paidAmount, 0) : tenderedVal,
+      'Uang Kembalian (Rp)': method === 'TUNAI' ? changeVal : 0,
+      'Kas Bersih Masuk (Rp)': netCash,
+      'Modal / HPP (Rp)': totalHpp,
+      'Estimasi Laba (Rp)': estProfit,
+      'Status': t.status === 'VOID' ? 'VOID' : (t.payment_status || t.paymentStatus || 'PAID'),
+      'Jumlah Item Barang': t.items?.length || 0
+    };
+  });
 
   const wsTransactions = XLSX.utils.json_to_sheet(transactionRows);
-  setSheetCols(wsTransactions, [6, 24, 20, 25, 20, 16, 22, 20]);
+  setSheetCols(wsTransactions, [6, 24, 20, 22, 18, 14, 22, 18, 18, 18, 18, 18, 18, 12, 14]);
   XLSX.utils.book_append_sheet(wb, wsTransactions, 'Transaksi Kasir');
 
   // 10. SHEET: PENGELUARAN OPERASIONAL
-  const accountNameById = new Map(cashAccountsList.map(a => [a.id, a.name]));
   const expenseRows = expensesList.length > 0
     ? expensesList.map((e, idx) => ({
         'No': idx + 1,

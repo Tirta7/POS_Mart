@@ -31,6 +31,17 @@ interface Props {
 
 const formatIDR = (n: number) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
 
+const formatLedgerDate = (ymd: string, timestamp?: number, source?: string) => {
+  const tsValid = typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp > 0 && source !== 'SALDO_AWAL';
+  const d = tsValid ? new Date(timestamp!) : new Date(`${ymd}T00:00:00`);
+  if (isNaN(d.getTime())) return { dateLabel: ymd, timeLabel: '' };
+  const dateLabel = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+  const timeLabel = tsValid && (d.getHours() !== 0 || d.getMinutes() !== 0)
+    ? `${d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB`
+    : '';
+  return { dateLabel, timeLabel };
+};
+
 export const CashAccountsTab: React.FC<Props> = ({
   accounts,
   entries,
@@ -495,17 +506,6 @@ export const CashAccountsTab: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={handleDownloadPDF}
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: '6px',
-              background: '#dc2626', color: '#fff', border: 'none', borderRadius: '9px',
-              padding: '9px 14px', fontSize: '12.5px', fontWeight: 800, cursor: 'pointer'
-            }}
-          >
-            <FileText size={14} /> Download PDF
-          </button>
-          <button
-            type="button"
             onClick={handleExportExcel}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: '6px',
@@ -517,6 +517,47 @@ export const CashAccountsTab: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* BANNER PINTAR: TAWARKAN BUAT KAS LACI TUNAI 1-KLIK BILA BELUM ADA AKUN CASH */}
+      {!accounts.some(a => a.type === 'CASH') && (
+        <div style={{
+          background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px',
+          padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+          flexWrap: 'wrap', gap: '10px', flexShrink: 0
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#92400e', fontWeight: 600 }}>
+            <AlertCircle size={16} color="#d97706" style={{ flexShrink: 0 }} />
+            <span>
+              Belum ada akun <strong>Kas Laci Tunai</strong>. Pisahkan uang tunai laci kasir dari saldo rekening bank agar pencocokan m-Banking selalu akurat.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const today = new Date();
+              const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+              const next = await createCashAccountOnServer({
+                name: 'Kas Laci Tunai',
+                type: 'CASH',
+                bankName: 'Laci Kasir',
+                accountNumber: '',
+                initialBalance: 0,
+                startDate: ymd,
+                autoMethods: ['TUNAI'],
+                color: '#16a34a',
+              });
+              onAccountsChange(next);
+            }}
+            style={{
+              background: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px',
+              padding: '6px 12px', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', gap: '5px', flexShrink: 0
+            }}
+          >
+            <Wallet size={13} /> Buat Kas Laci Tunai (1-Klik)
+          </button>
+        </div>
+      )}
 
       {/* FORM TAMBAH / EDIT REKENING (BISA TAMBAH 5+ REKENING BERBEDA) */}
       {showAccForm && (
@@ -865,6 +906,11 @@ export const CashAccountsTab: React.FC<Props> = ({
                   onChange={e => setEntryAmount(e.target.value)}
                   style={{ width: '100%', height: '35px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '13px', fontWeight: 800 }}
                 />
+                {Number(entryAmount) > 0 && (
+                  <div style={{ fontSize: '10.5px', color: '#0284c7', fontWeight: 700, marginTop: '3px' }}>
+                    = {formatIDR(Number(entryAmount))}
+                  </div>
+                )}
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#475569', marginBottom: '4px' }}>TANGGAL</label>
@@ -1046,7 +1092,17 @@ export const CashAccountsTab: React.FC<Props> = ({
                       : { bg: '#f1f5f9', color: '#475569', label: 'SALDO AWAL' };
                     return (
                     <tr key={r.id} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#fafafa' }}>
-                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', color: '#475569', fontWeight: 600 }}>{r.date}</td>
+                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', color: '#475569', fontWeight: 600 }}>
+                        {(() => {
+                          const fd = formatLedgerDate(r.date, r.timestamp, r.source);
+                          return (
+                            <>
+                              <div style={{ fontWeight: 700, color: '#0f172a' }}>{fd.dateLabel}</div>
+                              {fd.timeLabel && <div style={{ fontSize: '10px', color: '#94a3b8' }}>{fd.timeLabel}</div>}
+                            </>
+                          );
+                        })()}
+                      </td>
                       <td style={{ padding: '8px 10px', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>{r.accountName}</td>
                       <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>
                         <span style={{ background: badgeStyle.bg, color: badgeStyle.color, fontSize: '9.5px', fontWeight: 800, padding: '2px 6px', borderRadius: '5px' }}>
