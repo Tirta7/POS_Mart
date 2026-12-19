@@ -83,6 +83,7 @@ const AiCustomerServiceWidget: React.FC = () => {
   const { appName } = useSettingsStore();
 
   const [open, setOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState<boolean>(() => typeof window !== 'undefined' && window.innerWidth < 640);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [customApiKey, setCustomApiKey] = useState<string>(() => {
     try {
@@ -100,6 +101,12 @@ const AiCustomerServiceWidget: React.FC = () => {
 
   const hidden = location.pathname.startsWith('/cfd') || location.pathname.startsWith('/so');
   const isPosPage = location.pathname === '/';
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -181,8 +188,8 @@ const AiCustomerServiceWidget: React.FC = () => {
     )}`;
 
   const anchorPos: React.CSSProperties = isPosPage
-    ? { left: '16px', bottom: '16px' }
-    : { right: '20px', bottom: '20px' };
+    ? { left: '14px', bottom: '16px' }
+    : { right: isMobile ? '14px' : '20px', bottom: isMobile ? '16px' : '20px' };
 
   const badgeLabel = (b?: AiCsAnswer['engineBadge']) => {
     if (b === 'GEMINI_LIVE') return { text: 'GEMINI AI LIVE', bg: '#dbeafe', color: '#1d4ed8' };
@@ -202,9 +209,10 @@ const AiCustomerServiceWidget: React.FC = () => {
           style={{
             position: 'fixed',
             ...anchorPos,
-            zIndex: 9200,
-            height: '48px',
-            padding: '0 16px',
+            zIndex: 45,
+            height: isMobile ? '44px' : '48px',
+            width: isMobile ? '44px' : undefined,
+            padding: isMobile ? '0' : '0 16px',
             borderRadius: '999px',
             border: 'none',
             background: 'linear-gradient(135deg, #0f172a 0%, #da291c 100%)',
@@ -214,13 +222,14 @@ const AiCustomerServiceWidget: React.FC = () => {
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
+            justifyContent: 'center',
             gap: '8px',
-            boxShadow: '0 10px 28px rgba(15,23,42,0.28)',
+            boxShadow: '0 8px 22px rgba(15,23,42,0.28)',
           }}
         >
-          <Bot size={19} />
-          <span>Tanya AI CS</span>
-          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#4ade80' }} />
+          <Bot size={isMobile ? 20 : 19} />
+          {!isMobile && <span>Tanya AI CS</span>}
+          {!isMobile && <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#4ade80' }} />}
         </button>
       )}
 

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useDraftStore } from '../../store/useDraftStore';
@@ -3720,13 +3721,13 @@ const StockManagement: React.FC = () => {
           />
         )}
       </Suspense>
-      {/* ===== IOS STYLE DRAWER: FORM TAMBAH / EDIT PRODUK ===== */}
-      {isFormOpen && (
+      {/* ===== IOS STYLE DRAWER: FORM TAMBAH / EDIT PRODUK (PORTAL TO BODY AGAR TIDAK TERPOTONG HEADER MOBILE) ===== */}
+      {isFormOpen && typeof document !== 'undefined' && createPortal(
         <div className="ios-modal-overlay" style={{
           position: 'fixed', inset: 0,
-          backgroundColor: 'rgba(0,0,0,0.4)',
+          backgroundColor: 'rgba(15,23,42,0.52)',
           display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-          zIndex: 9998,
+          zIndex: 10050,
           animation: `${drawerClosing ? 'fadeOut' : 'fadeIn'} 0.25s ease forwards`
         }}>
           <div className={`ios-sheet${drawerClosing ? ' is-closing' : ''}`}>
@@ -4550,8 +4551,8 @@ const StockManagement: React.FC = () => {
                       Dipakai di Kasir POS mode <strong>[GROSIR / PARTAI]</strong> atau beli banyak
                     </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div className="ios-input-prefix" style={{ background: '#dbeafe' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', flexWrap: 'nowrap' }}>
+                    <div className="ios-input-prefix" style={{ background: '#dbeafe', flex: 1, minWidth: 0 }}>
                       <span style={{ color: '#0369a1', fontWeight: 700 }}>Rp</span>
                       <input 
                         type="number" 
@@ -4560,10 +4561,10 @@ const StockManagement: React.FC = () => {
                         onChange={(e) => setWholesalePrice(e.target.value === '' ? '' : Number(e.target.value))} 
                         placeholder={sellingPrice ? String(sellingPrice) : ''}
                         className="ios-input-gray" 
-                        style={{ textAlign: 'right', width: '120px', color: '#0369a1', fontWeight: 800 }} 
+                        style={{ textAlign: 'right', width: '100%', minWidth: 0, color: '#0369a1', fontWeight: 800 }} 
                       />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                       <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>Min:</span>
                       <input 
                         type="number" 
@@ -4573,7 +4574,7 @@ const StockManagement: React.FC = () => {
                         onChange={(e) => setMinWholesaleQty(e.target.value === '' ? '' : Math.max(0, cleanNum(e.target.value)))} 
                         placeholder="1"
                         className="ios-input-gray ios-input-small" 
-                        style={{ textAlign: 'center', width: '50px', fontWeight: 700 }} 
+                        style={{ textAlign: 'center', width: '48px', fontWeight: 700 }} 
                         title="Minimal kuantitas pembelian di kasir reguler untuk otomatis dapat harga grosir"
                       />
                       <span style={{ fontSize: '11px', color: '#64748b' }}>{unit}</span>
@@ -4588,7 +4589,7 @@ const StockManagement: React.FC = () => {
                       <label style={{ color: '#6d28d9', fontWeight: 800 }}>3. Harga Jual Dus / Karton (Utuh)</label>
                       <div className="ios-sublabel">Harga 1 Dus utuh (isi {boxCapacity} {unit}) saat scan barcode Dus</div>
                     </div>
-                    <div className="ios-input-prefix" style={{ background: '#ede9fe' }}>
+                    <div className="ios-input-prefix" style={{ background: '#ede9fe', width: '100%' }}>
                       <span style={{ color: '#6d28d9' }}>Rp</span>
                       <input 
                         type="number" 
@@ -4599,7 +4600,7 @@ const StockManagement: React.FC = () => {
                         }} 
                         placeholder={sellingPrice && boxCapacity ? String(Number(sellingPrice) * Number(boxCapacity)) : ''}
                         className="ios-input-gray" 
-                        style={{ textAlign: 'right', width: '130px', fontWeight: 800, color: '#6d28d9' }} 
+                        style={{ textAlign: 'right', width: '100%', minWidth: 0, fontWeight: 800, color: '#6d28d9' }} 
                       />
                     </div>
                   </div>
@@ -4788,12 +4789,13 @@ const StockManagement: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
       <style>{`
         /* iOS Bottom Sheet / Right Drawer Styles */
         .ios-modal-overlay {
-          padding: max(20px, calc(env(safe-area-inset-top) + 15px)) 0 0 0;
+          padding: max(48px, calc(env(safe-area-inset-top) + 16px)) 0 0 0;
         }
         .ios-sheet {
           background-color: #f8fafc;
@@ -5095,13 +5097,20 @@ const StockManagement: React.FC = () => {
           bottom: 0;
           left: 0;
           right: 0;
-          background: rgba(255,255,255,0.96);
+          background: rgba(255,255,255,0.97);
           backdrop-filter: blur(12px);
           border-top: 1px solid #e2e8f0;
-          padding: 14px 24px;
+          padding: 12px 18px max(14px, env(safe-area-inset-bottom));
           display: flex;
-          gap: 12px;
+          gap: 10px;
           z-index: 20;
+        }
+        @media (max-width: 640px) {
+          .ios-sheet-header { padding: 12px 16px; }
+          .ios-sheet-body { padding: 12px 14px 104px; }
+          .ios-row-horiz { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; }
+          .ios-input-prefix { width: 100%; justify-content: space-between; }
+          .ios-input-prefix .ios-input-gray { flex: 1 !important; width: auto !important; min-width: 0; }
         }
         .ios-btn-batal {
           flex: 0 0 110px;
