@@ -14,6 +14,7 @@ import GlobalNotification from './components/GlobalNotification';
 import BroadcastToast from './components/BroadcastToast';
 import UpdateWatcher from './components/UpdateWatcher';
 import LicenseLockScreen from './components/LicenseLockScreen';
+import AiCustomerServiceWidget from './components/AiCustomerServiceWidget';
 import BackofficeLayout from './pages/backoffice/Layout';
 import StockManagement from './pages/backoffice/StockManagement';
 
@@ -43,6 +44,7 @@ const Reports = lazyWithRetry(() => import('./pages/backoffice/Reports'));
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const CustomerFacingDisplay = lazyWithRetry(() => import('./pages/CustomerFacingDisplay'));
 const EmployeeStockOpname = lazyWithRetry(() => import('./pages/EmployeeStockOpname'));
+const PromoLandingPage = lazyWithRetry(() => import('./pages/PromoLandingPage'));
 
 // Fallback spinner saat transisi antar halaman
 const RouteLoading = () => (
@@ -263,6 +265,9 @@ function App() {
           {/* Customer Facing Display (CFD) - Layar Pelanggan Bebas Akses Tanpa Login */}
           <Route path="/cfd" element={<CustomerFacingDisplay />} />
 
+          {/* Landing Page Penjualan POS Mart (Publik Tanpa Login) */}
+          <Route path="/promo" element={<PromoLandingPage />} />
+
           {/* Halaman Mobile Blind Stock Opname (SO) Khusus Karyawan */}
           <Route
             path="/so"
@@ -311,6 +316,7 @@ function App() {
       <BroadcastToast />
       <UpdateWatcher />
       <LicenseLockScreen />
+      <AiCustomerServiceWidget />
     </Router>
   );
 }

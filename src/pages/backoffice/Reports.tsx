@@ -24,6 +24,7 @@ import { OperationalExpensesTab } from '../../components/OperationalExpensesTab'
 import { CashAccountsTab } from '../../components/CashAccountsTab';
 import { TaxAnalyticsTab } from '../../components/TaxAnalyticsTab';
 import { SoAuditAdminTab } from '../../components/SoAuditAdminTab';
+import { PromoSimulatorTab } from '../../components/PromoSimulatorTab';
 import {
   fetchExpensesFromServer,
   loadLocalExpenses,
@@ -62,7 +63,7 @@ const Reports: React.FC = () => {
     fetchSuppliers();
   }, [fetchSales, fetchProducts, fetchSuppliers]);
 
-  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'tax' | 'so-audit' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
+  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'tax' | 'so-audit' | 'promo-sim' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
   const [expenses, setExpenses] = useState<OperationalExpense[]>(() => loadLocalExpenses());
   const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
   const [cashEntries, setCashEntries] = useState<CashManualEntry[]>(() => loadLocalCashData().entries);
@@ -631,7 +632,7 @@ const Reports: React.FC = () => {
       {/* =====================================================================
           2. ANALYTICS KPI CARDS (HANYA UNTUK LAPORAN PENJUALAN & HUTANG)
           ===================================================================== */}
-      {activeTab !== 'apriori' && activeTab !== 'tax' && activeTab !== 'so-audit' && (
+      {activeTab !== 'apriori' && activeTab !== 'tax' && activeTab !== 'so-audit' && activeTab !== 'promo-sim' && (
         <div style={{
           display: 'grid',
           gridTemplateColumns: isMobileScreen ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
@@ -964,6 +965,26 @@ const Reports: React.FC = () => {
         >
           <ClipboardCheck size={14} color={activeTab === 'so-audit' ? '#dc2626' : '#64748b'} />
           <span>Audit SO &amp; NBH</span>
+        </button>
+
+        {/* Tab 7: AI Simulator Promo & 100 Pembeli (Founder Skill) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('promo-sim')}
+          style={{
+            flex: isMobileScreen ? 1.2 : 'initial', border: 'none',
+            background: activeTab === 'promo-sim' ? '#ffffff' : 'transparent',
+            color: activeTab === 'promo-sim' ? '#7c3aed' : '#475569',
+            borderRadius: '9px', padding: '7px 14px',
+            fontSize: '12.5px', fontWeight: activeTab === 'promo-sim' ? 800 : 600,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'promo-sim' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            transition: 'all 0.15s'
+          }}
+        >
+          <Sparkles size={14} color={activeTab === 'promo-sim' ? '#7c3aed' : '#64748b'} />
+          <span>Simulator 100 Pembeli</span>
         </button>
       </div>
 
@@ -2596,6 +2617,10 @@ const Reports: React.FC = () => {
           ===================================================================== */}
       {activeTab === 'so-audit' && (
         <SoAuditAdminTab totalOmzetPeriod={totalRevenue} />
+      )}
+
+      {activeTab === 'promo-sim' && (
+        <PromoSimulatorTab />
       )}
 
       {/* =====================================================================

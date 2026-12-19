@@ -468,6 +468,13 @@ export const ExportImportSettings: React.FC = () => {
               Download Template Standar:
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <a
+                href="/Template_Master_SKU_Ritel_Indonesia_POSMart.xlsx"
+                download
+                style={{ padding: '7px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 800, background: '#dcfce7', color: '#15803d', border: '1px solid #86efac', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', textDecoration: 'none', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}
+              >
+                <Download size={14} /> Template 981 SKU Ritel Indonesia (100% Barcode Pabrik &amp; Foto Asli)
+              </a>
               <button
                 type="button"
                 onClick={() => downloadExcelTemplate('MASTER')}

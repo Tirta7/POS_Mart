@@ -812,6 +812,15 @@ export const parseExcelFile = async (file: File): Promise<ParsedImportData> => {
               const statusRaw = String(n.status_katalog ?? n.status ?? n.status_produk ?? n.status_aktif_non_aktif ?? n.aktif ?? n.is_active ?? 'Aktif').toLowerCase().trim();
               const isActive = !(statusRaw.includes('non') || statusRaw.includes('tidak') || statusRaw === 'false' || statusRaw === '0');
 
+              // URL Gambar / Thumbnail Produk (opsional)
+              const rawImgUrl = String(
+                n.url_gambar_thumbnail ?? n.url_gambar_foto ?? n.url_gambar ?? n.gambar_thumbnail ?? n.thumbnail ?? n.image_url ?? n.image ?? ''
+              ).trim();
+              const importedImageUrl =
+                rawImgUrl.startsWith('http://') || rawImgUrl.startsWith('https://') || rawImgUrl.startsWith('/')
+                  ? rawImgUrl
+                  : undefined;
+
               const existingIdx = products.findIndex(p => 
                 (id && p.id === id) ||
                 (boxBarcode && (p.boxBarcode === boxBarcode || p.box_barcode === boxBarcode)) ||
@@ -893,6 +902,7 @@ export const parseExcelFile = async (file: File): Promise<ParsedImportData> => {
                 wholesalePrice: wholesalePrice,
                 stock: parsedVariants.length > 0 ? parsedVariants.reduce((sum, v) => sum + v.stock, 0) : stock,
                 min_stock: minStock,
+                ...(importedImageUrl ? { image: importedImageUrl, image_url: importedImageUrl, imageUrl: importedImageUrl } : {}),
                 minStock: minStock,
                 isActive: isActive,
                 variants: parsedVariants.length > 0 ? parsedVariants : undefined

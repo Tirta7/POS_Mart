@@ -3117,6 +3117,150 @@ app.delete('/api/saas/so-assignments', async (req, res) => {
 });
 
 // =========================================================================
+// AI CUSTOMER SERVICE GENERATIF (Gemini / Groq / OpenAI + Fallback Lokal)
+// =========================================================================
+const POS_MART_SYSTEM_PROMPT = `Anda adalah Asisten AI Customer Service resmi aplikasi POS Mart (Sistem Kasir & Audit Ritel Indonesia).
+Tugas Anda: menjawab pertanyaan pemilik toko, kasir, dan calon pelanggan secara ramah, jelas, ringkas, dan praktis dalam Bahasa Indonesia.
+
+Pengetahuan Resmi POS Mart:
+1. Input Stok Barang: Back-Office -> Stock -> Manajemen Stok -> "+ Tambah Produk", atau via "Draf" untuk input massal, atau "Pengaturan -> Export / Import Data" menggunakan Template 981 SKU Ritel Indonesia (100% barcode pabrik & foto asli).
+2. Multi-Satuan (Dus, Slop/Renceng, Grosir, Ecer): Atur Isi per 1 Dus & Harga Beli Dus (HPP otomatis), plus Satuan Menengah (Slop/Lusin/Renceng). Saat scan di kasir POS, popup pilihan kemasan otomatis muncul.
+3. Kasir POS & Pembayaran: Mendukung TUNAI, QRIS, DEBIT/EDC, TRANSFER, KUPON, TEMPO/GROSIR, Preview Nota (watermark sementara tanpa potong stok), dan 4-Lapis Anti-Double-Payment + Auto-Backup Keranjang.
+4. Printer Thermal Bluetooth: Pengaturan -> Printer & Struk -> pilih 58mm/80mm -> Hubungkan & Kunci Printer BT (Mode Standby Auto-Reconnect). Tips tahan refresh Chrome: aktifkan chrome://flags/#enable-web-bluetooth-new-permissions-backend.
+5. Blind Stock Opname (SO) & Audit NBH ala Indomaret: Back-Office -> Laporan & Analitik -> Audit SO & NBH -> klik "Acak Tugas SO Karyawan" (anti-kolusi untuk 10+ karyawan). Karyawan buka 1 link /so di HP masing-masing, login akun sendiri, stok sistem disembunyikan (•••), submit real-time ke Admin lengkap dengan Shrinkage Rate (%) & NBH.
+6. Posisi Rak & Denah: Manajemen Stok -> tombol "Posisi Rak" untuk menetapkan banyak barang ke kode rak (misal A1-T1) sekaligus.
+7. Kas & Multi-Rekening + Pengeluaran: Laporan & Analitik -> Kas & Rekening -> tambah rekening BCA/BRI/Kas Laci Tunai, Auto-Sync POS, catat pengeluaran operasional, pindah buku/mutasi, & download PDF.
+8. Pajak & e-Tax Otomatis: Laporan & Analitik -> Pajak & e-Tax -> mendukung UMKM Orang Pribadi (PP 55/2022 bebas pajak s/d 500jt, di atas itu 0,5%), UMKM Badan (0,5%), dan PKP/Korporasi (PPN Eksklusif/Inklusif + PPh 31E).
+9. AI Apriori & Simulator 100 Pembeli: Laporan & Analitik -> Pola Pembelian (AI) & Simulator 100 Pembeli untuk menguji ide promo bundling berdasarkan HPP asli toko.
+10. Harga Promo Launching POS Mart: Starter UMKM Rp 149rb/bln, Pro Anti-Bocor Rp 299rb/bln (Paling Laris), Paket Terima Beres VIP Rp 5,5jt sekali bayar (Mini PC + Printer + Scanner + Training). Garansi uji coba 14 hari. Kontak WA CS resmi: 0899-9964-538.
+
+ATURAN PENTING:
+- Gunakan data ringkasan toko live yang diberikan jika pengguna bertanya soal omzet, stok menipis, atau harga produk di tokonya.
+- JANGAN PERNAH menyebut Docker, container, atau arsitektur server internal.
+- Jawab rapi dengan poin-poin singkat dan format **bold** untuk nama menu.`;
+
+app.post('/api/saas/ai-cs', async (req, res) => {
+  try {
+    const { question, history = [], storeContext = '', customApiKey = '' } = req.body || {};
+    if (!question || typeof question !== 'string') {
+      return res.status(400).json({ error: 'Pertanyaan wajib diisi.' });
+    }
+
+    const cleanCustomKey = String(customApiKey || '').trim();
+    const vertexKey = (cleanCustomKey.startsWith('AQ.') ? cleanCustomKey : '') || (String(process.env.GEMINI_API_KEY || '').startsWith('AQ.') ? process.env.GEMINI_API_KEY : '') || process.env.VERTEX_API_KEY || '';
+    const geminiKey = (cleanCustomKey.startsWith('AIza') ? cleanCustomKey : '') || (String(process.env.GEMINI_API_KEY || '').startsWith('AIza') ? process.env.GEMINI_API_KEY : '');
+    const groqKey = (cleanCustomKey.startsWith('gsk_') ? cleanCustomKey : '') || process.env.GROQ_API_KEY || '';
+    const openaiKey = (cleanCustomKey.startsWith('sk-') ? cleanCustomKey : '') || process.env.OPENAI_API_KEY || '';
+
+    const systemFull = storeContext
+      ? `${POS_MART_SYSTEM_PROMPT}\n\nDATA LIVE TOKO SAAT INI:\n${String(storeContext).slice(0, 3500)}`
+      : POS_MART_SYSTEM_PROMPT;
+
+    const recentHistory = Array.isArray(history) ? history.slice(-6) : [];
+
+    // 1A. Google Vertex AI Express Mode Key (AQ....)
+    if (vertexKey) {
+      const contents = [
+        ...recentHistory.map((m) => ({
+          role: m.sender === 'user' ? 'user' : 'model',
+          parts: [{ text: String(m.text || '').slice(0, 1000) }],
+        })),
+        { role: 'user', parts: [{ text: question }] },
+      ];
+      const vertexModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+      for (const model of vertexModels) {
+        const vRes = await fetch(
+          `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(vertexKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { role: 'system', parts: [{ text: systemFull }] },
+              contents,
+              generationConfig: { temperature: 0.4, maxOutputTokens: 650 },
+            }),
+          }
+        );
+        if (vRes.ok) {
+          const vData = await vRes.json();
+          const reply = vData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (reply) {
+            return res.json({ ok: true, mode: 'GEMINI_LIVE', reply });
+          }
+        }
+      }
+    }
+
+    // 1B. Google AI Studio Gemini API Key (AIza...)
+    if (geminiKey) {
+      const contents = [
+        ...recentHistory.map((m) => ({
+          role: m.sender === 'user' ? 'user' : 'model',
+          parts: [{ text: String(m.text || '').slice(0, 1000) }],
+        })),
+        { role: 'user', parts: [{ text: question }] },
+      ];
+      const gRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemFull }] },
+            contents,
+            generationConfig: { temperature: 0.4, maxOutputTokens: 650 },
+          }),
+        }
+      );
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        const reply = gData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (reply) {
+          return res.json({ ok: true, mode: 'GEMINI_LIVE', reply });
+        }
+      }
+    }
+
+    // 2. Groq / OpenAI Compatible API
+    const compatKey = groqKey || openaiKey;
+    if (compatKey) {
+      const endpoint = groqKey
+        ? 'https://api.groq.com/openai/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions';
+      const model = groqKey ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini';
+      const messages = [
+        { role: 'system', content: systemFull },
+        ...recentHistory.map((m) => ({
+          role: m.sender === 'user' ? 'user' : 'assistant',
+          content: String(m.text || '').slice(0, 1000),
+        })),
+        { role: 'user', content: question },
+      ];
+      const oRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${compatKey}`,
+        },
+        body: JSON.stringify({ model, messages, temperature: 0.4, max_tokens: 650 }),
+      });
+      if (oRes.ok) {
+        const oData = await oRes.json();
+        const reply = oData?.choices?.[0]?.message?.content?.trim();
+        if (reply) {
+          return res.json({ ok: true, mode: groqKey ? 'GROQ_LIVE' : 'OPENAI_LIVE', reply });
+        }
+      }
+    }
+
+    // Jika tidak ada API Key aktif, beri sinyal ke frontend untuk pakai Smart Local Engine
+    return res.json({ ok: false, mode: 'LOCAL_FALLBACK' });
+  } catch (err) {
+    return res.json({ ok: false, mode: 'LOCAL_FALLBACK', error: err.message });
+  }
+});
+
+// =========================================================================
 // POSISI RAK & DENAH LOKASI BARANG (Disimpan di prisma.draft key 'rack_locations')
 // =========================================================================
 const DEFAULT_RACK_CONFIG = {
