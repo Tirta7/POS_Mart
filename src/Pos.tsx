@@ -19,6 +19,7 @@ import { useSalesStore } from './store/useSalesStore';
 import { useAuthStore } from './store/useAuthStore';
 import { usePrinterStore } from './store/usePrinterStore';
 import { tryAutoReconnectBluetooth } from './utils/bluetoothPrinter';
+import { getSavedPpnMode } from './utils/taxEngine';
 import BarcodeScannerCamera from './components/BarcodeScannerCamera';
 import { sendSaleNotification } from './utils/pushNotification';
 import ReceiptModal from './components/ReceiptModal';
@@ -193,10 +194,32 @@ function App() {
   const [deliveryStep, setDeliveryStep] = useState<'catalog' | 'checkout'>('catalog');
   const [deliveryAddressDetail, setDeliveryAddressDetail] = useState('');
   const [deliveryNote, setDeliveryNote] = useState('');
-  const [cart, setCart] = useState<any[]>([]);
+  const [cart, setCart] = useState<any[]>(() => {
+    try {
+      const saved = localStorage.getItem('pos_active_cart_draft_v1');
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Auto-simpan keranjang ke localStorage agar tidak hilang bila gagal bayar / halaman di-refresh saat jaringan bermasalah
+  useEffect(() => {
+    try {
+      if (cart.length > 0) {
+        localStorage.setItem('pos_active_cart_draft_v1', JSON.stringify(cart));
+      } else {
+        localStorage.removeItem('pos_active_cart_draft_v1');
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cart]);
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
   const [customerSelectPopupOpen, setCustomerSelectPopupOpen] = useState(false);
-  const { customers, addOrderToCustomer } = useCustomerStore();
+  const { customers } = useCustomerStore();
   const { heldOrders, holdOrder, removeHeldOrder } = useHoldStore();
   const [paymentMethod, setPaymentMethod] = useState('TUNAI');
   const [rackState, setRackState] = useState<RackState>(() => loadLocalRacks());
@@ -362,8 +385,20 @@ function App() {
     customQty: number;
   } | null>(null);
 
-  // Payment Popup State
+  // Payment Popup State & 4-Layer Anti-Double-Payment Lock
   const [paymentPopupOpen, setPaymentPopupOpen] = useState(false);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [paymentErrorMsg, setPaymentErrorMsg] = useState<string | null>(null);
+  const paymentSubmitLockRef = useRef(false);
+  const pendingSaleIdRef = useRef<string | null>(null);
+
+  // Reset idempotency key & error setiap kali modal pembayaran ditutup
+  useEffect(() => {
+    if (!paymentPopupOpen) {
+      pendingSaleIdRef.current = null;
+      setPaymentErrorMsg(null);
+    }
+  }, [paymentPopupOpen]);
 
   // Struk yang baru dicetak (pratinjau + cetak ulang)
   const [receipt, setReceipt] = useState<{ sale: SalesTransaction; options: ReceiptOptions; autoPrint?: boolean } | null>(null);
@@ -829,8 +864,16 @@ function App() {
   const overallDiscount = Math.max(0, parseInt(overallDiscountStr.replace(/\D/g, '') || '0', 10));
   const shippingCost = Math.max(0, parseInt(shippingCostStr.replace(/\D/g, '') || '0', 10));
   const discountedSubtotal = Math.max(0, subtotal - overallDiscount);
-  const tax = taxEnabled ? Math.round(discountedSubtotal * (taxRate / 100)) : 0;
-  const totalBeforeRounding = subtotal > 0 ? (discountedSubtotal + tax + shippingCost) : 0;
+  const ppnMode = getSavedPpnMode();
+  const isPpnInclusive = taxEnabled && ppnMode === 'INCLUSIVE' && taxRate > 0;
+  const tax = taxEnabled
+    ? (isPpnInclusive
+        ? Math.max(0, discountedSubtotal - Math.round(discountedSubtotal / (1 + taxRate / 100)))
+        : Math.round(discountedSubtotal * (taxRate / 100)))
+    : 0;
+  const totalBeforeRounding = subtotal > 0
+    ? (isPpnInclusive ? (discountedSubtotal + shippingCost) : (discountedSubtotal + tax + shippingCost))
+    : 0;
   const total = roundingUnit > 0 ? Math.ceil(totalBeforeRounding / roundingUnit) * roundingUnit : totalBeforeRounding;
   const rounding = total - totalBeforeRounding;
   const tendered = parseInt(tenderedStr || '0', 10);
@@ -3570,7 +3613,13 @@ function App() {
                   Metode: <strong style={{ color: paymentMethod === 'TEMPO' ? '#d97706' : '#2563eb' }}>{paymentMethod}</strong>
                 </div>
               </div>
-              <button onClick={() => setPaymentPopupOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={26} color="#666" /></button>
+              <button
+                disabled={isProcessingPayment}
+                onClick={() => { if (!isProcessingPayment) setPaymentPopupOpen(false); }}
+                style={{ background: 'none', border: 'none', cursor: isProcessingPayment ? 'not-allowed' : 'pointer', opacity: isProcessingPayment ? 0.35 : 1 }}
+              >
+                <X size={26} color="#666" />
+              </button>
             </div>
 
             <div style={{ backgroundColor: '#f9fafb', padding: '16px', borderRadius: '12px', marginBottom: '14px', textAlign: 'center', border: '1px solid #f1f5f9' }}>
@@ -3991,10 +4040,23 @@ function App() {
               </>
             )}
 
+            {paymentErrorMsg && (
+              <div style={{
+                background: '#fef2f2', border: '1.5px solid #fecaca', color: '#991b1b',
+                borderRadius: '10px', padding: '10px 12px', marginBottom: '12px',
+                fontSize: '12.5px', fontWeight: 700, lineHeight: 1.4
+              }}>
+                ⚠️ {paymentErrorMsg}
+              </div>
+            )}
+
             <button 
-              className={`checkout-btn ${(cart.length === 0 || total <= 0 || (licenseInfo && !licenseInfo.allowed) || (tendered < total && paymentMethod === 'TUNAI') || (paymentMethod === 'TEMPO' && tempoType === 'DP' && (parseFloat(tempoDpStr) || 0) <= 0)) ? 'disabled' : ''}`}
-              disabled={(cart.length === 0 || total <= 0) || (licenseInfo ? !licenseInfo.allowed : false) || (tendered < total && paymentMethod === 'TUNAI') || (paymentMethod === 'TEMPO' && tempoType === 'DP' && (parseFloat(tempoDpStr) || 0) <= 0)}
+              className={`checkout-btn ${(isProcessingPayment || cart.length === 0 || total <= 0 || (licenseInfo && !licenseInfo.allowed) || (tendered < total && paymentMethod === 'TUNAI') || (paymentMethod === 'TEMPO' && tempoType === 'DP' && (parseFloat(tempoDpStr) || 0) <= 0)) ? 'disabled' : ''}`}
+              disabled={isProcessingPayment || (cart.length === 0 || total <= 0) || (licenseInfo ? !licenseInfo.allowed : false) || (tendered < total && paymentMethod === 'TUNAI') || (paymentMethod === 'TEMPO' && tempoType === 'DP' && (parseFloat(tempoDpStr) || 0) <= 0)}
               onClick={async () => {
+                // LAYER 1: Synchronous Ref Lock — cegah klik berulang bahkan dalam hitungan milidetik
+                if (paymentSubmitLockRef.current || isProcessingPayment) return;
+
                 if (licenseInfo && !licenseInfo.allowed) {
                   sound.playScanError();
                   alert('Aplikasi terkunci. Silakan selesaikan perpanjangan lisensi terlebih dahulu.');
@@ -4007,22 +4069,64 @@ function App() {
                   setPaymentPopupOpen(false);
                   return;
                 }
-                const retailCustomer = customers.find(c => (c.name || '').trim().toLowerCase() === 'retail');
-                const effectiveCustomer = selectedCustomer || retailCustomer;
-                const saleId = 'INV-' + Date.now();
 
-                const isTempo = paymentMethod === 'TEMPO';
-                const dpNum = isTempo ? (tempoType === 'ZERO_DP' ? 0 : (parseFloat(tempoDpStr) || 0)) : (tendered || total);
-                const effPaymentStatus = isTempo ? (dpNum >= total ? 'PAID' : (dpNum > 0 ? 'PARTIAL' : 'UNPAID')) : 'PAID';
-                const effPaidAmount = isTempo ? dpNum : total;
-                const effRemaining = isTempo ? Math.max(0, total - dpNum) : 0;
+                paymentSubmitLockRef.current = true;
+                setIsProcessingPayment(true);
+                setPaymentErrorMsg(null);
 
-                // Catat orderan ke data pelanggan jika ada pelanggan terpilih atau pesanan retail
-                if (effectiveCustomer) {
-                  const order = {
-                    orderId: saleId,
+                try {
+                  const retailCustomer = customers.find(c => (c.name || '').trim().toLowerCase() === 'retail');
+                  const effectiveCustomer = selectedCustomer || retailCustomer;
+
+                  // LAYER 2: Idempotency Key — pertahankan nomor invoice yang sama jika terjadi retry karena jaringan lambat
+                  if (!pendingSaleIdRef.current) {
+                    pendingSaleIdRef.current = 'INV-' + Date.now();
+                  }
+                  const saleId = pendingSaleIdRef.current;
+
+                  const isTempo = paymentMethod === 'TEMPO';
+                  const dpNum = isTempo ? (tempoType === 'ZERO_DP' ? 0 : (parseFloat(tempoDpStr) || 0)) : (tendered || total);
+                  const effPaymentStatus = isTempo ? (dpNum >= total ? 'PAID' : (dpNum > 0 ? 'PARTIAL' : 'UNPAID')) : 'PAID';
+                  const effPaidAmount = isTempo ? dpNum : total;
+                  const effRemaining = isTempo ? Math.max(0, total - dpNum) : 0;
+
+                  // Add to Global Sales
+                  const sale: SalesTransaction = {
+                    id: saleId,
                     date: new Date().toISOString(),
                     total: total,
+                    subtotal: subtotal,
+                    discount: overallDiscount > 0 ? overallDiscount : undefined,
+                    shippingCost: shippingCost > 0 ? shippingCost : undefined,
+                    tax: tax,
+                    rounding: rounding,
+                    paymentMethod: paymentMethod,
+                    paymentStatus: effPaymentStatus,
+                    paidAmount: effPaidAmount,
+                    remainingAmount: effRemaining,
+                    dueDate: isTempo ? tempoDueDate : undefined,
+                    notes: (() => {
+                      const parts: string[] = [];
+                      if (orderNote.trim()) parts.push(orderNote.trim());
+                      if (overallDiscount > 0) parts.push(`[DISCOUNT:${overallDiscount}]`);
+                      if (shippingCost > 0) parts.push(`[SHIPPING:${shippingCost}]`);
+                      if (selectedAccountId && effPaidAmount > 0 && paymentMethod !== 'KUPON') {
+                        parts.push(`[ACC:${selectedAccountId}]`);
+                      }
+                      if (orderType === 'DRIVETHRU') {
+                        if (selectedCustomer?.address) parts.push(`Alamat: ${selectedCustomer.address}`);
+                        if (deliveryAddressDetail.trim()) parts.push(`Detail: ${deliveryAddressDetail.trim()}`);
+                        if (deliveryNote.trim()) parts.push(`Catatan Delivery: ${deliveryNote.trim()}`);
+                      }
+                      if (isTempo && tempoNotes.trim()) parts.push(`Tempo: ${tempoNotes.trim()}`);
+                      return parts.length > 0 ? parts.join(' | ') : undefined;
+                    })(),
+                    tendered: isTempo ? dpNum : tendered,
+                    change: isTempo ? 0 : change,
+                    customerId: effectiveCustomer?.id || undefined,
+                    customerName: effectiveCustomer?.name || (orderType === 'TAKEAWAY' ? 'Grosir' : orderType === 'DRIVETHRU' ? 'Delivery' : 'Retail'),
+                    employeeId: currentUser?.id,
+                    employeeName: currentUser?.name,
                     items: cart.map(item => ({
                       productId: item.id,
                       variantId: item.variantId,
@@ -4039,121 +4143,93 @@ function App() {
                       tierMultiplier: item.tierMultiplier || 1
                     }))
                   };
-                  addOrderToCustomer(effectiveCustomer.id, order);
-                }
 
-                // Add to Global Sales
-                const sale: SalesTransaction = {
-                  id: saleId,
-                  date: new Date().toISOString(),
-                  total: total,
-                  subtotal: subtotal,
-                  discount: overallDiscount > 0 ? overallDiscount : undefined,
-                  shippingCost: shippingCost > 0 ? shippingCost : undefined,
-                  tax: tax,
-                  rounding: rounding,
-                  paymentMethod: paymentMethod,
-                  paymentStatus: effPaymentStatus,
-                  paidAmount: effPaidAmount,
-                  remainingAmount: effRemaining,
-                  dueDate: isTempo ? tempoDueDate : undefined,
-                  notes: (() => {
-                    const parts: string[] = [];
-                    if (orderNote.trim()) parts.push(orderNote.trim());
-                    if (overallDiscount > 0) parts.push(`[DISCOUNT:${overallDiscount}]`);
-                    if (shippingCost > 0) parts.push(`[SHIPPING:${shippingCost}]`);
-                    if (selectedAccountId && effPaidAmount > 0 && paymentMethod !== 'KUPON') {
-                      parts.push(`[ACC:${selectedAccountId}]`);
-                    }
-                    if (orderType === 'DRIVETHRU') {
-                      if (selectedCustomer?.address) parts.push(`Alamat: ${selectedCustomer.address}`);
-                      if (deliveryAddressDetail.trim()) parts.push(`Detail: ${deliveryAddressDetail.trim()}`);
-                      if (deliveryNote.trim()) parts.push(`Catatan Delivery: ${deliveryNote.trim()}`);
-                    }
-                    if (isTempo && tempoNotes.trim()) parts.push(`Tempo: ${tempoNotes.trim()}`);
-                    return parts.length > 0 ? parts.join(' | ') : undefined;
-                  })(),
-                  tendered: isTempo ? dpNum : tendered,
-                  change: isTempo ? 0 : change,
-                  customerId: effectiveCustomer?.id || undefined,
-                  customerName: effectiveCustomer?.name || (orderType === 'TAKEAWAY' ? 'Grosir' : orderType === 'DRIVETHRU' ? 'Delivery' : 'Retail'),
-                  employeeId: currentUser?.id,
-                  employeeName: currentUser?.name,
-                  items: cart.map(item => ({
-                    productId: item.id,
-                    variantId: item.variantId,
-                    variantName: item.variantName,
-                    name: item.name,
-                    qty: item.qty,
-                    price: item.price,
-                    subtotal: Math.round(item.price * item.qty),
-                    originalPrice: item.originalPrice != null ? item.originalPrice : item.price,
-                    isCustomPrice: Boolean(item.isCustomPrice),
-                    customPriceNote: item.customPriceNote || (item.isCustomPrice ? 'Harga Khusus' : ''),
-                    tierType: item.tierType,
-                    tierUnit: item.tierUnit,
-                    tierMultiplier: item.tierMultiplier || 1
-                  }))
-                };
-                await addSale(sale);
-
-                // Catat adopsi rekomendasi AI Apriori bila ada item saran kasir yang ikut di-checkout
-                const checkedOutAiCount = new Set(
-                  cart.filter(i => aiAdoptedProductIds.includes(i.id)).map(i => i.id)
-                ).size;
-                if (checkedOutAiCount > 0) {
-                  trackAprioriAdoption({ checkedOutIncrement: checkedOutAiCount });
-                }
-                setAiAdoptedProductIds([]);
-                setDismissedSuggestionIds([]);
-
-                // Web Push "Uang Masuk" ke semua device yang mengaktifkan notifikasi
-                sendSaleNotification(sale, selectedCustomer?.name, currentUser?.name);
-
-                // Tampilkan struk & buka dialog cetak
-                setReceipt({
-                  sale,
-                  options: {
-                    storeName: appName,
-                    customerName: selectedCustomer?.name,
-                    orderType,
-                    taxEnabled,
-                    taxRate,
-                  },
-                });
-
-                // Broadcast payment completion to customer CFD screen
-                emitCfdState({
-                  paymentState: {
-                    isOpen: false,
-                    method: paymentMethod,
-                    tendered: tendered,
-                    change: change,
-                    isCompleted: true,
-                    completedAt: new Date().toISOString(),
-                    receiptSaleId: sale.id,
+                  const saveRes = await addSale(sale);
+                  if (!saveRes.ok) {
+                    sound.playScanError();
+                    setPaymentErrorMsg(saveRes.error || 'Gagal menyimpan transaksi. Periksa koneksi lalu coba klik lagi.');
+                    return;
                   }
-                });
 
-                setPaymentPopupOpen(false);
-                setCartSheetOpen(false);
-                setCart([]);
-                setTenderedStr('');
-                setShippingCostStr('');
-                setOverallDiscountStr('');
-                setOrderNote('');
-                setSelectedCustomer(null);
-                setDeliveryStep('catalog');
-                setDeliveryAddressDetail('');
-                setDeliveryNote('');
-                setOrderType('DINE_IN');
-                setSearchQuery('');
+                  // Sukses tersimpan (atau sudah terverifikasi masuk di server) -> reset idempotency key
+                  pendingSaleIdRef.current = null;
+
+                  // Catat adopsi rekomendasi AI Apriori bila ada item saran kasir yang ikut di-checkout
+                  const checkedOutAiCount = new Set(
+                    cart.filter(i => aiAdoptedProductIds.includes(i.id)).map(i => i.id)
+                  ).size;
+                  if (checkedOutAiCount > 0) {
+                    trackAprioriAdoption({ checkedOutIncrement: checkedOutAiCount });
+                  }
+                  setAiAdoptedProductIds([]);
+                  setDismissedSuggestionIds([]);
+
+                  // Web Push "Uang Masuk" ke semua device yang mengaktifkan notifikasi
+                  if (!saveRes.duplicate) {
+                    sendSaleNotification(sale, selectedCustomer?.name, currentUser?.name);
+                  }
+
+                  // Tampilkan struk & buka dialog cetak
+                  setReceipt({
+                    sale,
+                    options: {
+                      storeName: appName,
+                      customerName: selectedCustomer?.name,
+                      orderType,
+                      taxEnabled,
+                      taxRate,
+                    },
+                  });
+
+                  // Broadcast payment completion to customer CFD screen
+                  emitCfdState({
+                    paymentState: {
+                      isOpen: false,
+                      method: paymentMethod,
+                      tendered: tendered,
+                      change: change,
+                      isCompleted: true,
+                      completedAt: new Date().toISOString(),
+                      receiptSaleId: sale.id,
+                    }
+                  });
+
+                  setPaymentPopupOpen(false);
+                  setCartSheetOpen(false);
+                  setCart([]);
+                  setTenderedStr('');
+                  setShippingCostStr('');
+                  setOverallDiscountStr('');
+                  setOrderNote('');
+                  setSelectedCustomer(null);
+                  setDeliveryStep('catalog');
+                  setDeliveryAddressDetail('');
+                  setDeliveryNote('');
+                  setOrderType('DINE_IN');
+                  setSearchQuery('');
+                } finally {
+                  paymentSubmitLockRef.current = false;
+                  setIsProcessingPayment(false);
+                }
               }}
-              style={{ width: '100%', padding: '16px', fontSize: '18px' }}
+              style={{
+                width: '100%', padding: '16px', fontSize: '18px',
+                cursor: isProcessingPayment ? 'wait' : undefined,
+                opacity: isProcessingPayment ? 0.78 : undefined
+              }}
             >
               <div className="flex items-center gap-2" style={{ justifyContent: 'center', width: '100%' }}>
-                <Printer size={24} />
-                {paymentMethod === 'TEMPO' ? 'PROSES TEMPO & CETAK STRUK' : 'BAYAR & CETAK STRUK'}
+                {isProcessingPayment ? (
+                  <>
+                    <RefreshCw size={22} className="animate-spin" />
+                    <span>MEMPROSES PEMBAYARAN...</span>
+                  </>
+                ) : (
+                  <>
+                    <Printer size={24} />
+                    {paymentMethod === 'TEMPO' ? 'PROSES TEMPO & CETAK STRUK' : 'BAYAR & CETAK STRUK'}
+                  </>
+                )}
               </div>
             </button>
           </div>

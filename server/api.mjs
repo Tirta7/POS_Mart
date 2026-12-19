@@ -1199,7 +1199,10 @@ app.get('/api/saas/transactions/:id', async (req, res) => {
   }
 });
 
+const inFlightReceipts = new Set();
+
 app.post('/api/saas/transactions', async (req, res) => {
+  let receiptLockKey = null;
   try {
     const data = req.body;
     const { 
@@ -1221,6 +1224,24 @@ app.post('/api/saas/transactions', async (req, res) => {
     if (!Array.isArray(items) || items.length === 0) throw new ValidationError('Keranjang belanja kosong.');
     if (!Number.isFinite(Number(total_amount)) || Number(total_amount) <= 0) throw new ValidationError('Total tagihan transaksi harus lebih dari Rp 0.');
     if (!payment_method) throw new ValidationError('Metode pembayaran wajib diisi.');
+
+    // LAYER 4: Server-Side Idempotency & Anti-Double-Payment Guard
+    receiptLockKey = `${req.tenantId}:${receipt_number}`;
+    if (inFlightReceipts.has(receiptLockKey)) {
+      return res.status(409).json({
+        error: 'Transaksi ini sedang diproses di server. Tunggu sebentar.',
+        duplicate: true,
+      });
+    }
+    inFlightReceipts.add(receiptLockKey);
+
+    const existingTx = await prisma.transaction.findFirst({
+      where: { tenant_id: req.tenantId, receipt_number },
+      include: { items: true },
+    });
+    if (existingTx) {
+      return res.status(200).json({ ...existingTx, duplicate: true });
+    }
     for (const it of items) {
       if (!it || !it.product_id) throw new ValidationError('Ada item tanpa produk.');
       if (!Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0) throw new ValidationError('Jumlah item harus lebih dari 0.');
@@ -1400,6 +1421,8 @@ app.post('/api/saas/transactions', async (req, res) => {
     res.json(transaction);
   } catch (err) {
     sendError(res, err);
+  } finally {
+    if (receiptLockKey) inFlightReceipts.delete(receiptLockKey);
   }
 });
 
@@ -2703,6 +2726,391 @@ app.post('/api/saas/products/box-units', async (req, res) => {
     const io = getIo();
     if (io) io.to(tenantId).emit('box_units_updated', { boxUnits: next });
     res.json({ success: true, boxUnits: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =========================================================================
+// BLIND STOCK OPNAME (SO) REAL-TIME ALA INDOMARET & AUDIT NBH
+// Disimpan di prisma.draft key 'so_audit_reports_v1' (Zero Schema Migration)
+// =========================================================================
+async function loadTenantSoReports(tenantId) {
+  try {
+    const row = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'so_audit_reports_v1' } },
+    });
+    if (!row?.value) return [];
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveTenantSoReports(tenantId, reports) {
+  const trimmed = Array.isArray(reports) ? reports.slice(0, 120) : [];
+  await prisma.draft.upsert({
+    where: { tenant_id_key: { tenant_id: tenantId, key: 'so_audit_reports_v1' } },
+    update: { value: JSON.stringify(trimmed) },
+    create: { tenant_id: tenantId, key: 'so_audit_reports_v1', value: JSON.stringify(trimmed) },
+  });
+  return trimmed;
+}
+
+async function loadTenantSoAssignments(tenantId) {
+  try {
+    const row = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key: 'so_assignments_v1' } },
+    });
+    if (!row?.value) return { activeBatch: null, history: [] };
+    const parsed = JSON.parse(row.value);
+    return {
+      activeBatch: parsed?.activeBatch || null,
+      history: Array.isArray(parsed?.history) ? parsed.history : [],
+    };
+  } catch {
+    return { activeBatch: null, history: [] };
+  }
+}
+
+async function saveTenantSoAssignments(tenantId, state) {
+  const safeState = {
+    activeBatch: state?.activeBatch || null,
+    history: Array.isArray(state?.history) ? state.history.slice(0, 14) : [],
+  };
+  await prisma.draft.upsert({
+    where: { tenant_id_key: { tenant_id: tenantId, key: 'so_assignments_v1' } },
+    update: { value: JSON.stringify(safeState) },
+    create: { tenant_id: tenantId, key: 'so_assignments_v1', value: JSON.stringify(safeState) },
+  });
+  return safeState;
+}
+
+app.get('/api/saas/so-reports', async (req, res) => {
+  try {
+    const reports = await loadTenantSoReports(req.tenantId);
+    res.json({ reports });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/so-reports', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const body = req.body || {};
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    if (rawItems.length === 0) {
+      return res.status(400).json({ error: 'Minimal 1 item harus dihitung sebelum mengirim laporan SO.' });
+    }
+
+    // ZERO-FRAUD SERVER-SIDE VERIFICATION: Ambil stok sistem & harga asli langsung dari PostgreSQL!
+    const dbProducts = await prisma.product.findMany({
+      where: { tenant_id: tenantId },
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        barcode: true,
+        unit: true,
+        stock: true,
+        purchase_price: true,
+        selling_price: true,
+      },
+    });
+    const prodMap = new Map(dbProducts.map((p) => [p.id, p]));
+
+    let matchedCount = 0;
+    let minusCount = 0;
+    let plusCount = 0;
+    let minusQtyTotal = 0;
+    let plusQtyTotal = 0;
+    let minusValueHpp = 0;
+    let minusValueRetail = 0;
+    let plusValueHpp = 0;
+    let netValueHpp = 0;
+
+    const evaluatedItems = rawItems.map((it) => {
+      const dbP = prodMap.get(it.productId);
+      const systemQty = Number(dbP?.stock ?? it.systemQtyFallback ?? 0);
+      const physicalQty = Math.max(0, Number(it.physicalQty) || 0);
+      const varianceQty = Number((physicalQty - systemQty).toFixed(3));
+      const hppPrice = Number(dbP?.purchase_price ?? it.purchasePrice ?? 0);
+      const retailPrice = Number(dbP?.selling_price ?? it.sellingPrice ?? 0);
+      const varianceHpp = Math.round(varianceQty * hppPrice);
+      const varianceRetail = Math.round(varianceQty * retailPrice);
+
+      if (Math.abs(varianceQty) < 0.0001) {
+        matchedCount += 1;
+      } else if (varianceQty < 0) {
+        minusCount += 1;
+        minusQtyTotal += Math.abs(varianceQty);
+        minusValueHpp += Math.abs(varianceHpp);
+        minusValueRetail += Math.abs(varianceRetail);
+      } else {
+        plusCount += 1;
+        plusQtyTotal += varianceQty;
+        plusValueHpp += varianceHpp;
+      }
+      netValueHpp += varianceHpp;
+
+      return {
+        productId: String(it.productId),
+        name: dbP?.name || String(it.name || 'Produk'),
+        sku: dbP?.sku || String(it.sku || ''),
+        barcode: dbP?.barcode || String(it.barcode || ''),
+        unit: dbP?.unit || String(it.unit || 'Pcs'),
+        rackCode: it.rackCode ? String(it.rackCode) : undefined,
+        systemQty,
+        physicalQty,
+        varianceQty,
+        purchasePrice: hppPrice,
+        sellingPrice: retailPrice,
+        varianceHpp,
+        varianceRetail,
+        note: it.note ? String(it.note).trim() : undefined,
+      };
+    });
+
+    const now = new Date();
+    const pad = (n, w = 2) => String(n).padStart(w, '0');
+    const docNo = `SO-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(Math.floor(Math.random() * 900) + 100, 3)}`;
+
+    const newReport = {
+      id: `SOR-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      docNo,
+      mode: String(body.mode || 'HIGH_RISK'), // HIGH_RISK | RANDOM_SPOT | RACK | FULL
+      modeLabel: String(body.modeLabel || 'SO Parsial Harian'),
+      rackFilter: body.rackFilter ? String(body.rackFilter) : undefined,
+      blindMode: body.blindMode !== false,
+      employeeId: String(body.employeeId || 'STAFF'),
+      employeeName: String(body.employeeName || 'Karyawan'),
+      shiftLabel: String(body.shiftLabel || ''),
+      startedAt: body.startedAt || now.toISOString(),
+      submittedAt: now.toISOString(),
+      note: body.note ? String(body.note).trim() : '',
+      status: 'PENDING_REVIEW', // PENDING_REVIEW | APPROVED_ADJUSTED | REVIEWED | RECOUNT_REQUESTED
+      summary: {
+        totalItems: evaluatedItems.length,
+        matchedCount,
+        minusCount,
+        plusCount,
+        minusQtyTotal: Number(minusQtyTotal.toFixed(3)),
+        plusQtyTotal: Number(plusQtyTotal.toFixed(3)),
+        minusValueHpp: Math.round(minusValueHpp),
+        minusValueRetail: Math.round(minusValueRetail),
+        plusValueHpp: Math.round(plusValueHpp),
+        netValueHpp: Math.round(netValueHpp),
+      },
+      items: evaluatedItems,
+    };
+
+    const existing = await loadTenantSoReports(tenantId);
+    const next = await saveTenantSoReports(tenantId, [newReport, ...existing]);
+
+    // Sinkronkan status Penugasan SO Acak jika laporan berasal dari tugas aktif
+    let updatedAssignments = null;
+    try {
+      const assignState = await loadTenantSoAssignments(tenantId);
+      if (assignState.activeBatch && Array.isArray(assignState.activeBatch.tasks)) {
+        const reqTaskId = body.assignmentTaskId ? String(body.assignmentTaskId) : null;
+        let touched = false;
+        const nextTasks = assignState.activeBatch.tasks.map((t) => {
+          const isMatch =
+            (reqTaskId && t.id === reqTaskId) ||
+            (!reqTaskId &&
+              t.status !== 'SUBMITTED' &&
+              (t.employeeId === newReport.employeeId ||
+                (t.employeeName && t.employeeName.toLowerCase() === newReport.employeeName.toLowerCase())));
+          if (!isMatch) return t;
+          touched = true;
+          return {
+            ...t,
+            status: 'SUBMITTED',
+            submittedReportId: newReport.id,
+            submittedDocNo: newReport.docNo,
+            submittedAt: newReport.submittedAt,
+            minusCount: newReport.summary.minusCount,
+            minusValueHpp: newReport.summary.minusValueHpp,
+          };
+        });
+        if (touched) {
+          updatedAssignments = await saveTenantSoAssignments(tenantId, {
+            ...assignState,
+            activeBatch: { ...assignState.activeBatch, tasks: nextTasks },
+          });
+        }
+      }
+    } catch (assignErr) {
+      console.warn('Gagal update status tugas SO:', assignErr?.message);
+    }
+
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('so_reports_updated', { latestReport: newReport, reports: next });
+      if (updatedAssignments) {
+        io.to(tenantId).emit('so_assignments_updated', updatedAssignments);
+      }
+    }
+
+    res.status(201).json({ success: true, report: newReport, reports: next, assignments: updatedAssignments });
+  } catch (err) {
+    console.error('Error creating SO report:', err);
+    res.status(500).json({ error: err.message || 'Gagal menyimpan laporan SO.' });
+  }
+});
+
+app.patch('/api/saas/so-reports/:id/review', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const { status, reviewerName, reviewNote, adjustmentDocNo } = req.body || {};
+    const existing = await loadTenantSoReports(tenantId);
+    let updatedReport = null;
+    const next = existing.map((r) => {
+      if (r.id !== id) return r;
+      updatedReport = {
+        ...r,
+        status: status || 'REVIEWED',
+        reviewedAt: new Date().toISOString(),
+        reviewerName: reviewerName || 'Administrator',
+        reviewNote: reviewNote != null ? String(reviewNote).trim() : r.reviewNote,
+        adjustmentDocNo: adjustmentDocNo || r.adjustmentDocNo,
+      };
+      return updatedReport;
+    });
+    if (!updatedReport) {
+      return res.status(404).json({ error: 'Laporan SO tidak ditemukan.' });
+    }
+    const saved = await saveTenantSoReports(tenantId, next);
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('so_reports_updated', { latestReport: updatedReport, reports: saved });
+    }
+    res.json({ success: true, report: updatedReport, reports: saved });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PENUGASAN SO RAK ACAK MULTI-KARYAWAN (ANTI-KOLUSI / ROTASI)
+app.get('/api/saas/so-assignments', async (req, res) => {
+  try {
+    const state = await loadTenantSoAssignments(req.tenantId);
+    res.json(state);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/saas/so-assignments', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const body = req.body || {};
+    const tasks = Array.isArray(body.tasks) ? body.tasks : [];
+    if (tasks.length === 0) {
+      return res.status(400).json({ error: 'Minimal 1 karyawan harus dipilih untuk pembagian tugas SO.' });
+    }
+    const existing = await loadTenantSoAssignments(tenantId);
+    const nextHistory = existing.activeBatch
+      ? [existing.activeBatch, ...(existing.history || [])].slice(0, 14)
+      : existing.history || [];
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+    const newBatch = {
+      id: `SOB-${Date.now()}`,
+      dateStr,
+      createdAt: now.toISOString(),
+      createdBy: String(body.createdBy || 'Administrator'),
+      strategy: String(body.strategy || 'RACK_SECTION'),
+      lockMode: body.lockMode !== false,
+      tasks: tasks.map((t, idx) => ({
+        id: String(t.id || `SOT-${Date.now()}-${idx}`),
+        employeeId: String(t.employeeId),
+        employeeName: String(t.employeeName || 'Karyawan'),
+        employeeRole: t.employeeRole ? String(t.employeeRole) : undefined,
+        shift: t.shift ? String(t.shift) : undefined,
+        label: String(t.label || 'Tugas SO'),
+        rackCodes: Array.isArray(t.rackCodes) ? t.rackCodes.map(String) : [],
+        productIds: Array.isArray(t.productIds) ? t.productIds.map(String) : [],
+        status: 'PENDING',
+      })),
+    };
+
+    const saved = await saveTenantSoAssignments(tenantId, {
+      activeBatch: newBatch,
+      history: nextHistory,
+    });
+
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('so_assignments_updated', saved);
+    }
+
+    res.status(201).json({ success: true, ...saved });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/saas/so-assignments/task/:taskId', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { taskId } = req.params;
+    const { employeeId, employeeName, employeeRole, shift } = req.body || {};
+    const existing = await loadTenantSoAssignments(tenantId);
+    if (!existing.activeBatch) {
+      return res.status(404).json({ error: 'Tidak ada sesi penugasan SO aktif.' });
+    }
+    let found = false;
+    const nextTasks = existing.activeBatch.tasks.map((t) => {
+      if (t.id !== taskId) return t;
+      found = true;
+      return {
+        ...t,
+        employeeId: employeeId ? String(employeeId) : t.employeeId,
+        employeeName: employeeName ? String(employeeName) : t.employeeName,
+        employeeRole: employeeRole !== undefined ? String(employeeRole) : t.employeeRole,
+        shift: shift !== undefined ? String(shift) : t.shift,
+      };
+    });
+    if (!found) {
+      return res.status(404).json({ error: 'Tugas karyawan tidak ditemukan.' });
+    }
+    const saved = await saveTenantSoAssignments(tenantId, {
+      ...existing,
+      activeBatch: { ...existing.activeBatch, tasks: nextTasks },
+    });
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('so_assignments_updated', saved);
+    }
+    res.json({ success: true, ...saved });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/saas/so-assignments', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const existing = await loadTenantSoAssignments(tenantId);
+    const nextHistory = existing.activeBatch
+      ? [existing.activeBatch, ...(existing.history || [])].slice(0, 14)
+      : existing.history || [];
+    const saved = await saveTenantSoAssignments(tenantId, {
+      activeBatch: null,
+      history: nextHistory,
+    });
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('so_assignments_updated', saved);
+    }
+    res.json({ success: true, ...saved });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

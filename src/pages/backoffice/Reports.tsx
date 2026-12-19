@@ -13,7 +13,7 @@ import {
   CreditCard, CheckCircle2, Printer, Copy, Download, 
   FileSpreadsheet, RefreshCw, X, MessageSquare,
   Package, Check, Tag, Eye, Info, Truck, FileText,
-  RotateCcw, Edit3, Trash2, Calendar, Clock, Sparkles, Wallet, Landmark
+  RotateCcw, Edit3, Trash2, Calendar, Clock, Sparkles, Wallet, Landmark, ShieldCheck, ClipboardCheck
 } from 'lucide-react';
 import EditInvoiceModal from '../../components/EditInvoiceModal';
 import SalesReturnModal from '../../components/SalesReturnModal';
@@ -22,6 +22,8 @@ import VoidTransactionModal from '../../components/VoidTransactionModal';
 import { AprioriAnalyticsTab } from '../../components/AprioriAnalyticsTab';
 import { OperationalExpensesTab } from '../../components/OperationalExpensesTab';
 import { CashAccountsTab } from '../../components/CashAccountsTab';
+import { TaxAnalyticsTab } from '../../components/TaxAnalyticsTab';
+import { SoAuditAdminTab } from '../../components/SoAuditAdminTab';
 import {
   fetchExpensesFromServer,
   loadLocalExpenses,
@@ -60,7 +62,7 @@ const Reports: React.FC = () => {
     fetchSuppliers();
   }, [fetchSales, fetchProducts, fetchSuppliers]);
 
-  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
+  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'tax' | 'so-audit' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
   const [expenses, setExpenses] = useState<OperationalExpense[]>(() => loadLocalExpenses());
   const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
   const [cashEntries, setCashEntries] = useState<CashManualEntry[]>(() => loadLocalCashData().entries);
@@ -629,7 +631,7 @@ const Reports: React.FC = () => {
       {/* =====================================================================
           2. ANALYTICS KPI CARDS (HANYA UNTUK LAPORAN PENJUALAN & HUTANG)
           ===================================================================== */}
-      {activeTab !== 'apriori' && (
+      {activeTab !== 'apriori' && activeTab !== 'tax' && activeTab !== 'so-audit' && (
         <div style={{
           display: 'grid',
           gridTemplateColumns: isMobileScreen ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
@@ -922,6 +924,46 @@ const Reports: React.FC = () => {
           }}>
             Apriori
           </span>
+        </button>
+
+        {/* Tab 5: Pajak & e-Tax (UMKM PP 55/2022 & Korporasi PKP + Audit Zero-Fraud) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('tax')}
+          style={{
+            flex: isMobileScreen ? 1.2 : 'initial', border: 'none',
+            background: activeTab === 'tax' ? '#ffffff' : 'transparent',
+            color: activeTab === 'tax' ? '#059669' : '#475569',
+            borderRadius: '9px', padding: '7px 14px',
+            fontSize: '12.5px', fontWeight: activeTab === 'tax' ? 800 : 600,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'tax' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            transition: 'all 0.15s'
+          }}
+        >
+          <ShieldCheck size={14} color={activeTab === 'tax' ? '#059669' : '#64748b'} />
+          <span>Pajak &amp; e-Tax</span>
+        </button>
+
+        {/* Tab 6: Audit Blind SO & NBH Real-Time */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('so-audit')}
+          style={{
+            flex: isMobileScreen ? 1.2 : 'initial', border: 'none',
+            background: activeTab === 'so-audit' ? '#ffffff' : 'transparent',
+            color: activeTab === 'so-audit' ? '#dc2626' : '#475569',
+            borderRadius: '9px', padding: '7px 14px',
+            fontSize: '12.5px', fontWeight: activeTab === 'so-audit' ? 800 : 600,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'so-audit' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            transition: 'all 0.15s'
+          }}
+        >
+          <ClipboardCheck size={14} color={activeTab === 'so-audit' ? '#dc2626' : '#64748b'} />
+          <span>Audit SO &amp; NBH</span>
         </button>
       </div>
 
@@ -2540,6 +2582,20 @@ const Reports: React.FC = () => {
           ===================================================================== */}
       {activeTab === 'apriori' && (
         <AprioriAnalyticsTab sales={sales} products={products} />
+      )}
+
+      {/* =====================================================================
+          TAB 5: PAJAK & e-TAX (UMKM PP 55/2022 & PERUSAHAAN BESAR / PKP)
+          ===================================================================== */}
+      {activeTab === 'tax' && (
+        <TaxAnalyticsTab sales={sales} products={products} expenses={expenses} />
+      )}
+
+      {/* =====================================================================
+          TAB 6: AUDIT BLIND STOCK OPNAME (SO) & NBH REAL-TIME ALA INDOMARET
+          ===================================================================== */}
+      {activeTab === 'so-audit' && (
+        <SoAuditAdminTab totalOmzetPeriod={totalRevenue} />
       )}
 
       {/* =====================================================================

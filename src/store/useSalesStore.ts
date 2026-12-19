@@ -6,10 +6,18 @@ import { useInventoryStore } from './useInventoryStore';
 
 import { useCustomerStore } from './useCustomerStore';
 
+export interface AddSaleResult {
+  ok: boolean;
+  duplicate?: boolean;
+  error?: string;
+}
+
+const inFlightSaleIds = new Set<string>();
+
 interface SalesState {
   sales: SalesTransaction[];
   fetchSales: () => Promise<void>;
-  addSale: (sale: SalesTransaction) => Promise<void>;
+  addSale: (sale: SalesTransaction) => Promise<AddSaleResult>;
   updateSale: (id: string, payload: any) => Promise<boolean>;
   recordPayment: (id: string, payload: { amount: number; payment_method: string; cashier_id?: string; cashier_name?: string; note?: string }) => Promise<boolean>;
   recordReturn: (id: string, payload: { items: any[]; refund_method: string; reason?: string; employee_id?: string; employee_name?: string }) => Promise<boolean>;
@@ -40,8 +48,9 @@ export const useSalesStore = create<SalesState>()(
                 let parsedShipping: number | undefined = t.shipping_cost != null ? Number(t.shipping_cost) : undefined;
                 let parsedTendered: number | undefined = t.tendered != null ? Number(t.tendered) : undefined;
                 let parsedChange: number | undefined = t.change != null ? Number(t.change) : undefined;
+                let parsedTax: number | undefined = t.tax != null ? Number(t.tax) : undefined;
 
-                // Ekstrak metadata diskon, ongkir, uang diterima & kembalian jika tersimpan dalam notes
+                // Ekstrak metadata diskon, ongkir, uang diterima, kembalian & pajak jika tersimpan dalam notes
                 if (t.notes) {
                   const notesStr = String(t.notes);
                   const dMatch = notesStr.match(/\[(?:DISCOUNT|DISKON):(\d+)\]/i);
@@ -52,6 +61,8 @@ export const useSalesStore = create<SalesState>()(
                   if (tMatch) parsedTendered = Number(tMatch[1]);
                   const cMatch = notesStr.match(/\[(?:CHANGE|KEMBALIAN):(\d+)\]/i);
                   if (cMatch) parsedChange = Number(cMatch[1]);
+                  const txMatch = notesStr.match(/\[TAX:(\d+)\]/i);
+                  if (txMatch) parsedTax = Number(txMatch[1]);
                 }
 
                 // Fallback cerdas: jika belum ada diskon dan itemsSubtotal > total_amount
@@ -71,7 +82,7 @@ export const useSalesStore = create<SalesState>()(
                   subtotal: itemsSubtotal || totalNum,
                   discount: parsedDiscount,
                   shippingCost: parsedShipping,
-                  tax: t.tax != null ? Number(t.tax) : 0, 
+                  tax: parsedTax != null ? parsedTax : 0, 
                   rounding: t.rounding != null ? Number(t.rounding) : 0,
                   paymentMethod: t.payment_method,
                   tendered: effectiveTendered, 
@@ -113,51 +124,28 @@ export const useSalesStore = create<SalesState>()(
         }
       },
       addSale: async (sale) => {
-        // 1. Simpan di local storage (untuk offline / UI cepat)
-        set((state) => ({ sales: [...state.sales, sale] }));
-
-        // 2. Hubungkan langsung ke store pelanggan agar rekap langsung bertambah instan
-        try {
-          const custStore = useCustomerStore.getState();
-          const retailCust = custStore.customers.find(c => (c.name || '').trim().toLowerCase() === 'retail');
-          const targetCustId = sale.customerId || (sale.customerName?.toLowerCase() === 'retail' || sale.customerName === 'Umum (Guest)' || !sale.customerName ? retailCust?.id : null);
-          if (targetCustId) {
-            custStore.addOrderToCustomer(targetCustId, {
-              orderId: sale.id,
-              date: sale.date,
-              total: sale.total,
-              items: sale.items.map(item => ({
-                productId: item.productId,
-                variantId: item.variantId,
-                variantName: item.variantName,
-                name: item.name,
-                qty: item.qty,
-                price: item.price,
-                subtotal: item.subtotal,
-                originalPrice: item.originalPrice,
-                isCustomPrice: item.isCustomPrice,
-                customPriceNote: item.customPriceNote,
-                tierType: item.tierType,
-                tierUnit: item.tierUnit,
-                tierMultiplier: item.tierMultiplier || 1
-              }))
-            });
-          }
-        } catch (e) {
-          console.error("Gagal link order ke customer lokal:", e);
+        // Guard anti-double-submit di level store (blokir request bersamaan dengan ID sama)
+        if (inFlightSaleIds.has(sale.id)) {
+          return { ok: false, duplicate: true, error: 'Transaksi sedang diproses...' };
         }
+        inFlightSaleIds.add(sale.id);
 
-        // 3. Kirim ke Backend API (SaaS)
         try {
-          // Sisipkan metadata [TENDERED:xxx] & [CHANGE:xxx] ke notes agar persisten di PostgreSQL tanpa migrasi skema
+          // Sisipkan metadata [TENDERED:xxx], [CHANGE:xxx], [TAX:xxx], [DPP:xxx] ke notes agar persisten di PostgreSQL tanpa migrasi skema
           const baseNotes = (sale.notes || '')
-            .replace(/\[(?:TENDERED|CHANGE|BAYAR|KEMBALIAN):\d+\]/gi, '')
+            .replace(/\[(?:TENDERED|CHANGE|BAYAR|KEMBALIAN|TAX|DPP):\d+\]/gi, '')
             .trim();
           const payMetaTags: string[] = [];
           const tenderedVal = sale.tendered != null ? Math.round(Number(sale.tendered)) : null;
           const changeVal = sale.change != null ? Math.max(0, Math.round(Number(sale.change))) : null;
+          const taxVal = sale.tax != null ? Math.max(0, Math.round(Number(sale.tax))) : 0;
+          const dppVal = Math.max(0, Math.round(Number(sale.total || 0)) - taxVal);
           if (tenderedVal != null && tenderedVal >= 0) payMetaTags.push(`[TENDERED:${tenderedVal}]`);
           if (changeVal != null && changeVal >= 0) payMetaTags.push(`[CHANGE:${changeVal}]`);
+          if (taxVal > 0) {
+            payMetaTags.push(`[TAX:${taxVal}]`);
+            payMetaTags.push(`[DPP:${dppVal}]`);
+          }
           const combinedNotes = [baseNotes, ...payMetaTags].filter(Boolean).join(' | ') || null;
 
           const apiPayload = {
@@ -188,27 +176,87 @@ export const useSalesStore = create<SalesState>()(
             }))
           };
 
-          const res = await fetch('/api/saas/transactions', {
-            method: 'POST',
-            headers: { 
-              'Content-Type': 'application/json',
-              'x-tenant-id': 'TID-DEMO-123'
-            },
-            body: JSON.stringify(apiPayload)
-          });
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 20000);
+          let res: Response;
+          try {
+            res = await fetch('/api/saas/transactions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-tenant-id': 'TID-DEMO-123'
+              },
+              body: JSON.stringify(apiPayload),
+              signal: controller.signal
+            });
+          } finally {
+            window.clearTimeout(timeoutId);
+          }
+
+          const resData = await res.json().catch(() => ({}));
           if (res.ok) {
+            const isDuplicate = Boolean(resData?.duplicate);
+            // Simpan ke local state hanya sekali (cegah duplikat ID)
+            set((state) => ({
+              sales: state.sales.some((s) => s.id === sale.id)
+                ? state.sales
+                : [...state.sales, sale]
+            }));
+
+            // Hubungkan ke store pelanggan (hindari duplikat order)
+            if (!isDuplicate) {
+              try {
+                const custStore = useCustomerStore.getState();
+                const retailCust = custStore.customers.find(c => (c.name || '').trim().toLowerCase() === 'retail');
+                const targetCustId = sale.customerId || (sale.customerName?.toLowerCase() === 'retail' || sale.customerName === 'Umum (Guest)' || !sale.customerName ? retailCust?.id : null);
+                if (targetCustId) {
+                  custStore.addOrderToCustomer(targetCustId, {
+                    orderId: sale.id,
+                    date: sale.date,
+                    total: sale.total,
+                    items: sale.items.map(item => ({
+                      productId: item.productId,
+                      variantId: item.variantId,
+                      variantName: item.variantName,
+                      name: item.name,
+                      qty: item.qty,
+                      price: item.price,
+                      subtotal: item.subtotal,
+                      originalPrice: item.originalPrice,
+                      isCustomPrice: item.isCustomPrice,
+                      customPriceNote: item.customPriceNote,
+                      tierType: item.tierType,
+                      tierUnit: item.tierUnit,
+                      tierMultiplier: item.tierMultiplier || 1
+                    }))
+                  });
+                }
+              } catch (e) {
+                console.error("Gagal link order ke customer lokal:", e);
+              }
+            }
+
             useInventoryStore.getState().fetchTransactions();
             useInventoryStore.getState().fetchProducts();
             useCustomerStore.getState().fetchCustomers();
             get().fetchSales();
+            return { ok: true, duplicate: isDuplicate };
           } else {
-            const errData = await res.json().catch(() => ({}));
-            console.error("Gagal sinkronisasi transaksi ke server:", errData);
-            alert(`Peringatan Transaksi: ${errData.error || 'Server gagal menyimpan transaksi'}`);
+            const errMsg = resData?.error || `Server gagal menyimpan transaksi (HTTP ${res.status})`;
+            console.error("Gagal sinkronisasi transaksi ke server:", resData);
+            return { ok: false, error: errMsg };
           }
-        } catch (error) {
+        } catch (error: any) {
           console.error("Gagal sinkronisasi transaksi ke server:", error);
-          alert("Koneksi ke server gagal. Pastikan server online.");
+          const isTimeout = error?.name === 'AbortError';
+          return {
+            ok: false,
+            error: isTimeout
+              ? 'Koneksi ke server lambat / timeout (20 detik). Klik BAYAR lagi untuk cek ulang secara aman (anti-dobel).'
+              : 'Koneksi internet / server terputus. Periksa jaringan lalu klik BAYAR lagi (aman dari transaksi dobel).'
+          };
+        } finally {
+          inFlightSaleIds.delete(sale.id);
         }
       },
       updateSale: async (id, payload) => {
