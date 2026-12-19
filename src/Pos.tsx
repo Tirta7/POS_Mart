@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Search, Printer, ShoppingBag, Truck, Package, ShoppingCart,
@@ -20,7 +20,6 @@ import { useAuthStore } from './store/useAuthStore';
 import { usePrinterStore } from './store/usePrinterStore';
 import { tryAutoReconnectBluetooth } from './utils/bluetoothPrinter';
 import { getSavedPpnMode } from './utils/taxEngine';
-import BarcodeScannerCamera from './components/BarcodeScannerCamera';
 import { sendSaleNotification } from './utils/pushNotification';
 import ReceiptModal from './components/ReceiptModal';
 import type { SalesTransaction } from './types';
@@ -28,9 +27,11 @@ import ShiftLabel from './components/ShiftLabel';
 import type { ReceiptOptions } from './utils/receipt';
 import { getProductImage, handleProductImageError } from './utils/defaultProductImage';
 import { sound } from './utils/audioFeedback';
-import BarcodeLabelModal from './components/BarcodeLabelModal';
 import UnregisteredProductModal from './components/UnregisteredProductModal';
 import QuickRestockModal from './components/QuickRestockModal';
+
+const BarcodeScannerCamera = lazy(() => import('./components/BarcodeScannerCamera'));
+const BarcodeLabelModal = lazy(() => import('./components/BarcodeLabelModal'));
 import { sendCfdUpdate, subscribeCfd } from './utils/cfdSync';
 import CfdLauncherModal from './components/CfdLauncherModal';
 import DeliveryPosView from './components/DeliveryPosView';
@@ -407,7 +408,12 @@ function App() {
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCatalogCount, setVisibleCatalogCount] = useState<number>(60);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setVisibleCatalogCount(60);
+  }, [activeCat, searchQuery]);
 
   // View Mode: 'grid' (standar foto), 'compact' (ringkas hemat ruang), 'list' (daftar cepat)
   const [viewMode, setViewMode] = useState<'grid' | 'compact' | 'list'>(() => {
@@ -2675,23 +2681,26 @@ function App() {
                     </div>
                   );
                 })
-            ) : PRODUCTS.filter(p => {
-              const catMatch = activeCat === 'all' || p.type.toLowerCase() === activeCat.toLowerCase();
-              const isSearching = searchQuery.trim().length > 0;
-              
-              // Jika user sedang mencari, abaikan filter keranjang dan langsung cocokan teks
-              if (isSearching) {
-                const q = searchQuery.toLowerCase();
-                const textMatch = p.name.toLowerCase().includes(q) || 
-                                  p.sku.toLowerCase().includes(q) || 
-                                  (p.barcode && p.barcode.toLowerCase().includes(q)) ||
-                                  (p.variants || []).some((v: any) => String(v.name || '').toLowerCase().includes(q)) ||
-                                  p.id.toLowerCase().includes(q);
-                return catMatch && textMatch;
-              }
-
-              return catMatch;
-            }).map(product => {
+            ) : (() => {
+              const filteredList = PRODUCTS.filter(p => {
+                const catMatch = activeCat === 'all' || p.type.toLowerCase() === activeCat.toLowerCase();
+                const isSearching = searchQuery.trim().length > 0;
+                if (isSearching) {
+                  const q = searchQuery.toLowerCase();
+                  const textMatch = p.name.toLowerCase().includes(q) || 
+                                    p.sku.toLowerCase().includes(q) || 
+                                    (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+                                    (p.variants || []).some((v: any) => String(v.name || '').toLowerCase().includes(q)) ||
+                                    p.id.toLowerCase().includes(q);
+                  return catMatch && textMatch;
+                }
+                return catMatch;
+              });
+              const displayedList = filteredList.slice(0, visibleCatalogCount);
+              const remainingCount = filteredList.length - displayedList.length;
+              return (
+                <>
+                  {displayedList.map(product => {
               if (viewMode === 'list') {
                 return (
                   <div key={product.id} className="product-list-row" onClick={() => handleProductClick(product)}>
@@ -2915,7 +2924,36 @@ function App() {
                   </div>
                 </div>
               );
-            })}
+                  })}
+                  {remainingCount > 0 && (
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px', padding: '14px 8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCatalogCount((c) => c + 60)}
+                        style={{
+                          padding: '9px 18px', borderRadius: '10px', border: '1px solid #cbd5e1',
+                          background: '#ffffff', color: '#0f172a', fontWeight: 800, fontSize: '12.5px',
+                          cursor: 'pointer', boxShadow: '0 2px 6px rgba(15,23,42,0.06)'
+                        }}
+                      >
+                        Muat 60 Produk Berikutnya ({remainingCount} tersisa)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCatalogCount(filteredList.length)}
+                        style={{
+                          padding: '9px 14px', borderRadius: '10px', border: 'none',
+                          background: '#f1f5f9', color: '#475569', fontWeight: 700, fontSize: '12px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Tampilkan Semua ({filteredList.length})
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -5244,6 +5282,7 @@ function App() {
 
       {/* CAMERA SCANNER MODAL (Barcode + Deteksi Visual AI) */}
       {cameraScannerOpen && (
+        <Suspense fallback={null}>
         <BarcodeScannerCamera 
           enableVisionMode={true}
           products={PRODUCTS}
@@ -5323,6 +5362,7 @@ function App() {
           }} 
           onClose={() => setCameraScannerOpen(false)} 
         />
+        </Suspense>
       )}
 
       {/* FLOATING CASHIER PRINTER NOTIFICATION BANNER */}
@@ -5770,14 +5810,16 @@ function App() {
 
       {/* MODAL CETAK LABEL STIKER BLUETOOTH / BROWSER (SINGLE & BULK) */}
       {(labelModalProduct || labelModalProducts) && (
-        <BarcodeLabelModal
-          product={labelModalProduct}
-          products={labelModalProducts || undefined}
-          onClose={() => {
-            setLabelModalProduct(null);
-            setLabelModalProducts(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <BarcodeLabelModal
+            product={labelModalProduct}
+            products={labelModalProducts || undefined}
+            onClose={() => {
+              setLabelModalProduct(null);
+              setLabelModalProducts(null);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* FLOATING DYNAMIC ISLAND NOTIFICATION KASIR (iOS & Desktop) */}

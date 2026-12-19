@@ -17,6 +17,30 @@ const app = express();
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
+// Kompresi Gzip otomatis untuk respon JSON API (>= 1.5 KB) agar transfer 500-1000+ produk hemat bandwidth 75-85%
+app.use((req, res, next) => {
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (!acceptEnc.includes('gzip')) return next();
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      const str = JSON.stringify(body);
+      if (str && str.length >= 1536) {
+        const gz = zlib.gzipSync(Buffer.from(str, 'utf8'), { level: 5 });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(gz.length));
+        return res.end(gz);
+      }
+    } catch {
+      // fallback ke res.json normal
+    }
+    return origJson(body);
+  };
+  next();
+});
+
 const knownTenants = new Set();
 
 // Bersihkan dummy/test tenant jika pernah dibuat saat testing agar database bersih

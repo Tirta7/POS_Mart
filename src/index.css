@@ -467,6 +467,8 @@ select,
   /* Garansi kartu tidak gepeng saat menu banyak */
   height: 100%;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  content-visibility: auto;
+  contain-intrinsic-size: 180px 235px;
 }
 
 .product-card:hover {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { 
   X, Scan, Package, Layers, ShoppingBag, CheckCircle, 
   AlertCircle, PlusCircle, Link as LinkIcon, Search,
@@ -7,8 +7,8 @@ import {
 import { useInventoryStore } from '../store/useInventoryStore';
 import { recordStockMutation, makeDocNo } from '../utils/stockMutation';
 import { sound } from '../utils/audioFeedback';
-import BarcodeScannerCamera from './BarcodeScannerCamera';
 import type { Product } from '../types';
+const BarcodeScannerCamera = lazy(() => import('./BarcodeScannerCamera'));
 
 interface Props {
   isOpen: boolean;
@@ -793,15 +793,17 @@ export default function QuickRestockModal({ isOpen, onClose, onOpenQuickRegister
 
       {/* Modal Kamera Scanner */}
       {cameraOpen && (
-        <BarcodeScannerCamera
-          onScan={(decoded) => {
-            setCameraOpen(false);
-            setScanInput(decoded);
-            handleScanSubmit(decoded);
-            return null;
-          }}
-          onClose={() => setCameraOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <BarcodeScannerCamera
+            onScan={(decoded) => {
+              setCameraOpen(false);
+              setScanInput(decoded);
+              handleScanSubmit(decoded);
+              return null;
+            }}
+            onClose={() => setCameraOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

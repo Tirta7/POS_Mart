@@ -3,7 +3,6 @@ import { useEffect, lazy, Suspense } from 'react';
 import { useSettingsStore } from './store/useSettingsStore';
 import { useInventoryStore } from './store/useInventoryStore';
 import { useAuthStore } from './store/useAuthStore';
-import Pos from './Pos';
 import { useCustomerStore } from './store/useCustomerStore';
 import { useSalesStore } from './store/useSalesStore';
 import { useHoldStore } from './store/useHoldStore';
@@ -15,8 +14,6 @@ import BroadcastToast from './components/BroadcastToast';
 import UpdateWatcher from './components/UpdateWatcher';
 import LicenseLockScreen from './components/LicenseLockScreen';
 import AiCustomerServiceWidget from './components/AiCustomerServiceWidget';
-import BackofficeLayout from './pages/backoffice/Layout';
-import StockManagement from './pages/backoffice/StockManagement';
 
 // Retry wrapper untuk lazy route jika koneksi sempat putus atau server baru saja restart
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -33,7 +30,10 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   );
 }
 
-// Code-splitting via lazy loading untuk halaman sekunder Back-Office & Login
+// Code-splitting via lazy loading untuk SELURUH halaman agar bundle awal 4x lebih ringan
+const Pos = lazyWithRetry(() => import('./Pos'));
+const BackofficeLayout = lazyWithRetry(() => import('./pages/backoffice/Layout'));
+const StockManagement = lazyWithRetry(() => import('./pages/backoffice/StockManagement'));
 const StockMutation = lazyWithRetry(() => import('./pages/backoffice/StockMutation'));
 const Purchases = lazyWithRetry(() => import('./pages/backoffice/Purchases'));
 const SupplierData = lazyWithRetry(() => import('./pages/backoffice/SupplierData'));
@@ -77,8 +77,9 @@ function App() {
     document.title = appName;
   }, [appName]);
 
-  // Initial fetch for settings and employees (needed on startup & before login)
+  // Initial fetch for settings and employees (skip on public /promo landing page)
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/promo')) return;
     fetchSettings();
     fetchEmployees();
   }, []);

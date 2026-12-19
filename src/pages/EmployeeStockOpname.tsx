@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, lazy, Suspense } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Camera, Search, CheckCircle2, Send, LogOut, Lock,
@@ -16,7 +16,7 @@ import {
   type SoAssignmentsState,
 } from '../utils/soReports';
 import { getSocket } from '../utils/socket';
-import BarcodeScannerCamera from '../components/BarcodeScannerCamera';
+const BarcodeScannerCamera = lazy(() => import('../components/BarcodeScannerCamera'));
 
 function getCurrentShiftLabel(): string {
   const h = new Date().getHours();
@@ -657,10 +657,12 @@ const EmployeeStockOpname: React.FC = () => {
 
       {/* SCANNER KAMERA */}
       {scannerOpen && (
-        <BarcodeScannerCamera
-          onScan={handleBarcodeScanned}
-          onClose={() => setScannerOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <BarcodeScannerCamera
+            onScan={handleBarcodeScanned}
+            onClose={() => setScannerOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -236,10 +236,13 @@ export const useSalesStore = create<SalesState>()(
               }
             }
 
-            useInventoryStore.getState().fetchTransactions();
-            useInventoryStore.getState().fetchProducts();
-            useCustomerStore.getState().fetchCustomers();
-            get().fetchSales();
+            // Refresh prioritas utama (stok & penjualan) paralel, tunda sinkronisasi sekunder 800ms agar kasir langsung siap tanpa lag
+            void useInventoryStore.getState().fetchProducts();
+            void get().fetchSales();
+            window.setTimeout(() => {
+              void useInventoryStore.getState().fetchTransactions();
+              void useCustomerStore.getState().fetchCustomers();
+            }, 800);
             return { ok: true, duplicate: isDuplicate };
           } else {
             const errMsg = resData?.error || `Server gagal menyimpan transaksi (HTTP ${res.status})`;
