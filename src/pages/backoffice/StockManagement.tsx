@@ -4551,8 +4551,8 @@ const StockManagement: React.FC = () => {
                       Dipakai di Kasir POS mode <strong>[GROSIR / PARTAI]</strong> atau beli banyak
                     </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', flexWrap: 'nowrap' }}>
-                    <div className="ios-input-prefix" style={{ background: '#dbeafe', flex: 1, minWidth: 0 }}>
+                  <div className="ios-grosir-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, flexWrap: 'nowrap' }}>
+                    <div className="ios-input-prefix" style={{ background: '#dbeafe' }}>
                       <span style={{ color: '#0369a1', fontWeight: 700 }}>Rp</span>
                       <input 
                         type="number" 
@@ -4561,7 +4561,7 @@ const StockManagement: React.FC = () => {
                         onChange={(e) => setWholesalePrice(e.target.value === '' ? '' : Number(e.target.value))} 
                         placeholder={sellingPrice ? String(sellingPrice) : ''}
                         className="ios-input-gray" 
-                        style={{ textAlign: 'right', width: '100%', minWidth: 0, color: '#0369a1', fontWeight: 800 }} 
+                        style={{ textAlign: 'right', width: '108px', color: '#0369a1', fontWeight: 800 }} 
                       />
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
@@ -4589,7 +4589,7 @@ const StockManagement: React.FC = () => {
                       <label style={{ color: '#6d28d9', fontWeight: 800 }}>3. Harga Jual Dus / Karton (Utuh)</label>
                       <div className="ios-sublabel">Harga 1 Dus utuh (isi {boxCapacity} {unit}) saat scan barcode Dus</div>
                     </div>
-                    <div className="ios-input-prefix" style={{ background: '#ede9fe', width: '100%' }}>
+                    <div className="ios-input-prefix" style={{ background: '#ede9fe' }}>
                       <span style={{ color: '#6d28d9' }}>Rp</span>
                       <input 
                         type="number" 
@@ -4600,7 +4600,7 @@ const StockManagement: React.FC = () => {
                         }} 
                         placeholder={sellingPrice && boxCapacity ? String(Number(sellingPrice) * Number(boxCapacity)) : ''}
                         className="ios-input-gray" 
-                        style={{ textAlign: 'right', width: '100%', minWidth: 0, fontWeight: 800, color: '#6d28d9' }} 
+                        style={{ textAlign: 'right', width: '130px', fontWeight: 800, color: '#6d28d9' }} 
                       />
                     </div>
                   </div>
@@ -5109,6 +5109,8 @@ const StockManagement: React.FC = () => {
           .ios-sheet-header { padding: 12px 16px; }
           .ios-sheet-body { padding: 12px 14px 104px; }
           .ios-row-horiz { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; }
+          .ios-grosir-controls { width: 100%; }
+          .ios-grosir-controls .ios-input-prefix { flex: 1; min-width: 0; }
           .ios-input-prefix { width: 100%; justify-content: space-between; }
           .ios-input-prefix .ios-input-gray { flex: 1 !important; width: auto !important; min-width: 0; }
         }
