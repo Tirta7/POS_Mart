@@ -99,7 +99,11 @@ const AiCustomerServiceWidget: React.FC = () => {
   const [isTyping, setIsTyping] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
-  const hidden = location.pathname.startsWith('/cfd') || location.pathname.startsWith('/so');
+  const hidden =
+    location.pathname.startsWith('/cfd') ||
+    location.pathname.startsWith('/so') ||
+    location.pathname.startsWith('/absensi') ||
+    location.pathname.startsWith('/qr-absensi');
   const isPosPage = location.pathname === '/';
 
   useEffect(() => {

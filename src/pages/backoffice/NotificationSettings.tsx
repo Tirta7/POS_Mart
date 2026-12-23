@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Smartphone, Send, Share, PlusSquare, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { BellRing, Smartphone, Send, Share, PlusSquare, ShieldAlert, CheckCircle2, KeyRound, Lock } from 'lucide-react';
 import {
   getPushSupport, isSubscribed, enablePush, disablePush, sendTestNotification,
   permissionState, isIOS, buildSaleNotification,
 } from '../../utils/pushNotification';
+import {
+  fetchOtpSecurityConfig,
+  updateOtpSecurityConfig,
+  DEFAULT_OTP_SECURITY_CONFIG,
+  type OtpSecurityConfig,
+} from '../../utils/adminOtp';
 import { useAuthStore } from '../../store/useAuthStore';
 
 const ERROR_TEXT: Record<string, string> = {
@@ -29,16 +35,31 @@ const NotificationSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [otpConfig, setOtpConfig] = useState<OtpSecurityConfig>(DEFAULT_OTP_SECURITY_CONFIG);
+  const [otpSaving, setOtpSaving] = useState(false);
 
-  useEffect(() => { isSubscribed().then(setEnabled); }, []);
+  useEffect(() => {
+    isSubscribed().then(setEnabled);
+    fetchOtpSecurityConfig().then(setOtpConfig);
+  }, []);
+
+  const handleOtpPatch = async (patch: Partial<OtpSecurityConfig>) => {
+    setOtpSaving(true);
+    const res = await updateOtpSecurityConfig(patch);
+    setOtpSaving(false);
+    if (res.ok && res.config) {
+      setOtpConfig(res.config);
+      setInfo('Kebijakan Keamanan Kode OTP Administrator berhasil diperbarui.');
+    }
+  };
 
   const handleToggle = async (next: boolean) => {
     setBusy(true); setError(null); setInfo(null);
     try {
       if (next) {
-        await enablePush();
+        await enablePush({ role: currentUser?.role || 'Admin', userName: currentUser?.name });
         setEnabled(true);
-        setInfo('Device ini akan menerima notifikasi setiap ada uang masuk.');
+        setInfo('HP / Device ini aktif menerima Push Notifikasi Kode OTP Otorisasi & Uang Masuk.');
       } else {
         await disablePush();
         setEnabled(false);
@@ -74,9 +95,9 @@ const NotificationSettings: React.FC = () => {
         {/* Toggle */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
           <div>
-            <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#111' }}>Notifikasi Uang Masuk</div>
+            <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#111' }}>Push Notifikasi HP Admin (Kode OTP &amp; Uang Masuk)</div>
             <div style={{ fontSize: '12px', color: '#6b7280' }}>
-              Tampilkan notifikasi di <b>device ini</b> setiap kali kasir menyelesaikan transaksi.
+              Aktifkan di <b>handphone Administrator</b> agar setiap permintaan Kode OTP (masuk Back-Office / edit stok) &amp; uang masuk muncul otomatis di layar HP Anda.
             </div>
           </div>
           <Toggle checked={enabled} disabled={busy || !support.ok} onChange={handleToggle} />
@@ -110,6 +131,56 @@ const NotificationSettings: React.FC = () => {
           <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '6px' }}>
             Mengirim contoh notifikasi ke semua device yang sudah mengaktifkan fitur ini.
           </p>
+        </div>
+
+        {/* KEAMANAN KODE OTP ADMINISTRATOR (GAYA ENKA TEXTILE) */}
+        <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '14px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '4px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 900, fontSize: '13.5px', color: '#0f172a' }}>
+            <Lock size={16} color="#da291c" /> Proteksi Kode OTP Administrator (Gaya ENKA TEXTILE)
+          </div>
+          <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+            Setiap kali staf masuk halaman Back-Office atau melakukan perubahan data stok/harga, sistem wajib meminta 6 digit Kode OTP yang dikirim otomatis ke akun &amp; HP Administrator.
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', background: '#fff', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '12.5px', color: '#0f172a' }}>Wajib OTP saat Masuk Back-Office</div>
+              <div style={{ fontSize: '11.5px', color: '#64748b' }}>Mengunci akses menu Back-Office (otomatis terkunci kembali saat keluar ke Kasir POS).</div>
+            </div>
+            <Toggle
+              checked={otpConfig.requireOtpForBackoffice}
+              disabled={otpSaving}
+              onChange={(v) => void handleOtpPatch({ requireOtpForBackoffice: v })}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', background: '#fff', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '12.5px', color: '#0f172a' }}>Wajib OTP saat Edit Stok, Harga &amp; Perubahan Data</div>
+              <div style={{ fontSize: '11.5px', color: '#64748b' }}>Mengunci edit stok, restock, hapus produk, ubah harga massal, opname, &amp; karyawan.</div>
+            </div>
+            <Toggle
+              checked={otpConfig.requireOtpForStockMutation}
+              disabled={otpSaving}
+              onChange={(v) => void handleOtpPatch({ requireOtpForStockMutation: v })}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', fontSize: '12px' }}>
+            <span style={{ fontWeight: 700, color: '#334155', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <KeyRound size={13} /> Frekuensi OTP Edit Data:
+            </span>
+            <select
+              value={otpConfig.mutationGraceMinutes}
+              disabled={otpSaving}
+              onChange={(e) => void handleOtpPatch({ mutationGraceMinutes: Number(e.target.value) })}
+              style={{ height: '32px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 8px', fontSize: '12px', fontWeight: 700, background: '#fff' }}
+            >
+              <option value={0}>Ketat: Wajib OTP Setiap Kali Perubahan (ENKA)</option>
+              <option value={5}>1x OTP Berlaku 5 Menit Edit Beruntun</option>
+              <option value={15}>1x OTP Berlaku 15 Menit Edit Beruntun</option>
+            </select>
+          </div>
         </div>
 
         {/* Panduan iOS */}

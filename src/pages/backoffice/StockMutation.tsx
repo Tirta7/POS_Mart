@@ -19,7 +19,7 @@ const TYPE_META: Record<MutType, { label: string; color: string; bg: string; bor
   ADJUSTMENT: { label: 'Penyesuaian', color: '#d97706', bg: '#fffbeb', border: '#fde68a', ArrowIcon: RefreshCcw },
 };
 
-const idr = (n: number) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+const idr = (n: number) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 

@@ -304,14 +304,20 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
   },
 ];
 
+function getLocalDateStr(val?: string | Date): string {
+  const d = val ? new Date(val) : new Date();
+  if (isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /** Bangun ringkasan teks singkat kondisi live toko untuk dikirim ke LLM (Gemini/Groq/OpenAI) */
 export function buildStoreContextSummary(ctx: StoreLiveContext): string {
   if (!ctx.isLoggedIn) return `Pengunjung belum login (sedang melihat halaman publik / promo POS Mart).`;
   const activeProds = ctx.products.filter((p) => p.isActive !== false);
   const lowStock = activeProds.filter((p) => Number(p.stock) <= Number(p.minStock || 5));
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalDateStr();
   const validSales = ctx.sales.filter((s) => s.status !== 'VOID');
-  const todaySales = validSales.filter((s) => String(s.date || '').slice(0, 10) === todayStr);
+  const todaySales = validSales.filter((s) => getLocalDateStr(s.date) === todayStr);
   const todayOmzet = todaySales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
   const totalOmzet = validSales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
   const totalAsset = activeProds.reduce((sum, p) => sum + (Number(p.stock) || 0) * (Number(p.purchasePrice) || 0), 0);
@@ -338,8 +344,8 @@ function tryAnswerFromLiveStoreData(qNorm: string, raw: string, ctx: StoreLiveCo
 
   // 1. Cek Omzet / Penjualan / Ringkasan Hari Ini
   if (/(omzet|penjualan|pendapatan|nota|laku|ringkasan).*(hari ini|sekarang|total|toko)|berapa omzet|laporan hari ini/.test(qNorm)) {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todaySales = validSales.filter((s) => String(s.date || '').slice(0, 10) === todayStr);
+    const todayStr = getLocalDateStr();
+    const todaySales = validSales.filter((s) => getLocalDateStr(s.date) === todayStr);
     const todayOmzet = todaySales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
     const totalOmzet = validSales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
     const lowCount = activeProds.filter((p) => Number(p.stock) <= Number(p.minStock || 5)).length;

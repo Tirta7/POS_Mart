@@ -5,6 +5,7 @@ import {
   CheckCircle2, AlertCircle, Wallet, X, Scale, RefreshCw, Search, FileText
 } from 'lucide-react';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { ensureAdminOtp } from '../utils/adminOtp';
 import type { SalesTransaction } from '../types';
 import type { OperationalExpense } from '../utils/expenses';
 import {
@@ -50,7 +51,10 @@ export const CashAccountsTab: React.FC<Props> = ({
   onAccountsChange,
   onEntriesChange,
 }) => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
 
   // Filter buku mutasi
   const [selectedAccountId, setSelectedAccountId] = useState<string>('ALL');
@@ -122,6 +126,11 @@ export const CashAccountsTab: React.FC<Props> = ({
   const handleSyncBalance = async (acc: CashAccount, currentBalance: number, actualNum: number) => {
     const diff = actualNum - currentBalance;
     if (diff === 0) return;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Sinkronisasi Saldo Rekening ${acc.name} (${formatIDR(actualNum)})`,
+    });
+    if (!otpOk) return;
     const isCash = acc.type === 'CASH';
     const confirmMsg = diff > 0
       ? `Saldo ${isCash ? 'fisik laci' : 'm-Banking'} ${acc.name} lebih besar ${formatIDR(diff)}.\n\nCatat mutasi MASUK penyesuaian +${formatIDR(diff)} agar saldo langsung 100% sama (${formatIDR(actualNum)})?`
@@ -164,7 +173,12 @@ export const CashAccountsTab: React.FC<Props> = ({
     setAccColor('#2563eb');
   };
 
-  const handleEditAcc = (acc: CashAccount) => {
+  const handleEditAcc = async (acc: CashAccount) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Edit Rekening / Kas: ${acc.name}`,
+    });
+    if (!otpOk) return;
     setEditingAccId(acc.id);
     setAccName(acc.name);
     setAccType(acc.type);
@@ -216,6 +230,11 @@ export const CashAccountsTab: React.FC<Props> = ({
   };
 
   const handleDeleteAcc = async (acc: CashAccount) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Hapus Rekening / Kas: ${acc.name}`,
+    });
+    if (!otpOk) return;
     if (!confirm(`Hapus rekening "${acc.name}"? (Data penjualan/pengeluaran tidak akan terhapus).`)) return;
     const next = await deleteCashAccountOnServer(acc.id);
     onAccountsChange(next);
@@ -267,6 +286,11 @@ export const CashAccountsTab: React.FC<Props> = ({
   };
 
   const handleDeleteEntry = async (entryId: string) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: 'Hapus Catatan Mutasi Manual Rekening',
+    });
+    if (!otpOk) return;
     if (!confirm('Hapus catatan mutasi manual ini?')) return;
     const next = await deleteCashEntryOnServer(entryId);
     onEntriesChange(next);

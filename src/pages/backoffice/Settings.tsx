@@ -24,6 +24,7 @@ import NotificationSettings from './NotificationSettings';
 import ExportImportSettings from './ExportImportSettings';
 import PrinterSettings from './PrinterSettings';
 import { subscribeLicenseStream } from '../../utils/licenseStream';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 const ROUNDING_OPTIONS = [
   { label: 'Tanpa Pembulatan', value: 0 },
@@ -226,6 +227,11 @@ const Settings: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: 'Simpan Perubahan Pengaturan Toko & Pajak',
+    });
+    if (!otpOk) return;
     const newSettings = {
       appName: localAppName,
       appLogo: localAppLogo,

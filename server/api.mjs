@@ -6,6 +6,7 @@ import pkg from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { getIo } from './socket.mjs';
+import { broadcastPushNotification } from './pushApi.mjs';
 import { runAprioriServer, runParameterTuningSweepServer } from './associationEngine.mjs';
 
 const { PrismaClient } = pkg;
@@ -1165,6 +1166,8 @@ app.delete('/api/saas/customers/:id', async (req, res) => {
 // ==========================================
 app.get('/api/saas/transactions', async (req, res) => {
   try {
+    const reqLimit = Number(req.query?.limit);
+    const takeOpt = Number.isFinite(reqLimit) && reqLimit > 0 ? { take: Math.floor(reqLimit) } : {};
     const transactions = await prisma.transaction.findMany({
       where: { tenant_id: req.tenantId },
       include: { 
@@ -1173,7 +1176,7 @@ app.get('/api/saas/transactions', async (req, res) => {
         returns: { include: { items: { include: { product: ITEM_PRODUCT_SELECT } } }, orderBy: { created_at: 'desc' } }
       },
       orderBy: { created_at: 'desc' },
-      take: 200
+      ...takeOpt
     });
 
     const result = transactions.map(t => {
@@ -1940,11 +1943,13 @@ app.post('/api/saas/transactions/:id/void', async (req, res) => {
 // ==========================================
 app.get('/api/saas/stock-transactions', async (req, res) => {
   try {
+    const reqLimit = Number(req.query?.limit);
+    const takeOpt = Number.isFinite(reqLimit) && reqLimit > 0 ? { take: Math.floor(reqLimit) } : {};
     const txs = await prisma.stockTransaction.findMany({
       where: { tenant_id: req.tenantId },
       include: { items: { include: { product: ITEM_PRODUCT_SELECT } } },
       orderBy: { date: 'desc' },
-      take: 250
+      ...takeOpt
     });
     res.json(txs);
   } catch (err) {
@@ -3281,6 +3286,688 @@ app.post('/api/saas/ai-cs', async (req, res) => {
     return res.json({ ok: false, mode: 'LOCAL_FALLBACK' });
   } catch (err) {
     return res.json({ ok: false, mode: 'LOCAL_FALLBACK', error: err.message });
+  }
+});
+
+// =========================================================================
+// ABSENSI QR DINAMIS (ROTATING 30 DETIK) & SHIFT KASIR / TUTUP BUKU
+// Disimpan di prisma.draft (Zero Schema Migration, aman untuk semua klien)
+// =========================================================================
+const QR_ATTENDANCE_SECRET = process.env.QR_ATTENDANCE_SECRET || 'POS_MART_ROTATING_QR_SECRET_2026';
+const DEFAULT_SHIFT_CONFIG = {
+  requireOpeningCash: false,    // Fleksibel: bisa diaktifkan (wajib isi kas fisik saat buka shift) atau opsional
+  requireClosingReport: true,   // Wajib laporan tutup buku saat shift selesai
+  qrRotationSeconds: 30,        // QR Absensi berganti otomatis tiap 30 detik (anti-titip absen)
+};
+
+function generateRotatingQrPayload(tenantId, rotationSec = 30) {
+  const stepMs = Math.max(15, Number(rotationSec) || 30) * 1000;
+  const now = Date.now();
+  const win = Math.floor(now / stepMs);
+  const sig = crypto
+    .createHmac('sha256', QR_ATTENDANCE_SECRET)
+    .update(`${tenantId}:${win}`)
+    .digest('hex')
+    .slice(0, 16);
+  const expiresAt = (win + 1) * stepMs;
+  const secondsRemaining = Math.max(1, Math.ceil((expiresAt - now) / 1000));
+  return {
+    token: `POSQR:${tenantId}:${win}:${sig}`,
+    window: win,
+    expiresAt,
+    secondsRemaining,
+    rotationSeconds: Math.round(stepMs / 1000),
+  };
+}
+
+function verifyRotatingQrPayload(tenantId, rawToken, rotationSec = 30) {
+  if (!rawToken || typeof rawToken !== 'string') return { ok: false, reason: 'Kode QR kosong.' };
+  const parts = rawToken.trim().split(':');
+  if (parts.length !== 4 || parts[0] !== 'POSQR') {
+    return { ok: false, reason: 'Format QR Absensi tidak valid. Scan QR dinamis di layar kasir/admin.' };
+  }
+  const [, tokTenant, winStr, sig] = parts;
+  if (tokTenant !== tenantId) {
+    return { ok: false, reason: 'QR berasal dari toko lain.' };
+  }
+  const win = Number(winStr);
+  if (!Number.isFinite(win)) return { ok: false, reason: 'Window QR tidak valid.' };
+  const stepMs = Math.max(15, Number(rotationSec) || 30) * 1000;
+  const currentWin = Math.floor(Date.now() / stepMs);
+  // Toleransi 1 window sebelumnya (30 detik) agar scan tepat di detik pergantian tetap sah
+  if (Math.abs(currentWin - win) > 1) {
+    return { ok: false, reason: 'Kode QR sudah kedaluwarsa (berganti setiap 30 detik). Scan ulang QR terbaru di layar toko!' };
+  }
+  const expectedSig = crypto
+    .createHmac('sha256', QR_ATTENDANCE_SECRET)
+    .update(`${tenantId}:${win}`)
+    .digest('hex')
+    .slice(0, 16);
+  if (sig !== expectedSig) {
+    return { ok: false, reason: 'Tanda tangan QR tidak cocok (QR palsu/tidak sah).' };
+  }
+  return { ok: true };
+}
+
+async function loadDraftJson(tenantId, key, fallback) {
+  try {
+    const row = await prisma.draft.findUnique({
+      where: { tenant_id_key: { tenant_id: tenantId, key } },
+    });
+    if (!row?.value) return fallback;
+    return JSON.parse(row.value);
+  } catch {
+    return fallback;
+  }
+}
+
+async function saveDraftJson(tenantId, key, value) {
+  await prisma.draft.upsert({
+    where: { tenant_id_key: { tenant_id: tenantId, key } },
+    update: { value: JSON.stringify(value) },
+    create: { tenant_id: tenantId, key, value: JSON.stringify(value) },
+  });
+  return value;
+}
+
+// 1. Ambil Token QR Absensi Dinamis (berganti tiap 30 detik)
+app.get('/api/saas/attendance/qr-token', async (req, res) => {
+  try {
+    const cfg = { ...DEFAULT_SHIFT_CONFIG, ...(await loadDraftJson(req.tenantId, 'shift_config_v1', {})) };
+    const payload = generateRotatingQrPayload(req.tenantId, cfg.qrRotationSeconds);
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. Ambil Log Absensi Karyawan
+app.get('/api/saas/attendance', async (req, res) => {
+  try {
+    const logs = await loadDraftJson(req.tenantId, 'attendance_logs_v1', []);
+    const config = { ...DEFAULT_SHIFT_CONFIG, ...(await loadDraftJson(req.tenantId, 'shift_config_v1', {})) };
+    res.json({ logs: Array.isArray(logs) ? logs : [], config });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 3. Submit Absensi Masuk / Pulang via Scan QR Dinamis
+app.post('/api/saas/attendance/scan', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { qrToken, employeeId, employeeName, employeeRole, shiftCode, action, note, bypassQr } = req.body || {};
+    if (!employeeId || !employeeName) {
+      return res.status(400).json({ error: 'Identitas karyawan wajib diisi.' });
+    }
+    const config = { ...DEFAULT_SHIFT_CONFIG, ...(await loadDraftJson(tenantId, 'shift_config_v1', {})) };
+    if (!bypassQr) {
+      const check = verifyRotatingQrPayload(tenantId, qrToken, config.qrRotationSeconds);
+      if (!check.ok) {
+        return res.status(400).json({ error: check.reason });
+      }
+    }
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const logs = await loadDraftJson(tenantId, 'attendance_logs_v1', []);
+    const list = Array.isArray(logs) ? logs : [];
+
+    // Cari apakah karyawan sudah absen masuk hari ini dan belum pulang
+    const openIdx = list.findIndex(
+      (l) => l.dateStr === dateStr && l.employeeId === String(employeeId) && !l.checkOutAt
+    );
+
+    const effAction = action === 'OUT' || (action !== 'IN' && openIdx !== -1) ? 'OUT' : 'IN';
+    let savedRecord = null;
+    let nextLogs = list;
+
+    if (effAction === 'OUT' && openIdx !== -1) {
+      const existing = list[openIdx];
+      const inMs = new Date(existing.checkInAt).getTime();
+      const durationMinutes = Math.max(1, Math.round((now.getTime() - inMs) / 60000));
+      savedRecord = {
+        ...existing,
+        checkOutAt: now.toISOString(),
+        durationMinutes,
+        checkOutNote: note ? String(note).trim() : existing.checkOutNote,
+        checkOutMethod: bypassQr ? 'MANUAL_ADMIN' : 'DYNAMIC_QR',
+      };
+      nextLogs = list.map((item, idx) => (idx === openIdx ? savedRecord : item));
+    } else {
+      // Hitung keterlambatan berdasarkan jam mulai shift (A=06:00, B=14:00, C=22:00) toleransi 15 menit
+      const shiftStartHour = shiftCode === 'B' ? 14 : shiftCode === 'C' ? 22 : 6;
+      const expectedStart = new Date(now);
+      expectedStart.setHours(shiftStartHour, 15, 0, 0);
+      const diffMins = Math.round((now.getTime() - expectedStart.getTime()) / 60000);
+      const lateMinutes = diffMins > 0 && diffMins < 300 ? diffMins : 0;
+
+      savedRecord = {
+        id: `ATT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        dateStr,
+        employeeId: String(employeeId),
+        employeeName: String(employeeName),
+        employeeRole: String(employeeRole || 'Cashier'),
+        shiftCode: String(shiftCode || 'A'),
+        checkInAt: now.toISOString(),
+        checkOutAt: null,
+        durationMinutes: 0,
+        lateMinutes,
+        status: lateMinutes > 0 ? 'TERLAMBAT' : 'TEPAT_WAKTU',
+        method: bypassQr ? 'MANUAL_ADMIN' : 'DYNAMIC_QR',
+        note: note ? String(note).trim() : '',
+      };
+      nextLogs = [savedRecord, ...list].slice(0, 500);
+    }
+
+    await saveDraftJson(tenantId, 'attendance_logs_v1', nextLogs);
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('attendance_updated', { latest: savedRecord, logs: nextLogs });
+    }
+
+    res.status(201).json({
+      success: true,
+      action: effAction,
+      record: savedRecord,
+      logs: nextLogs,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4. Ambil Daftar Shift & Pengaturan Fleksibel
+app.get('/api/saas/shifts', async (req, res) => {
+  try {
+    const sessions = await loadDraftJson(req.tenantId, 'shift_sessions_v1', []);
+    const config = { ...DEFAULT_SHIFT_CONFIG, ...(await loadDraftJson(req.tenantId, 'shift_config_v1', {})) };
+    const list = Array.isArray(sessions) ? sessions : [];
+    const activeShift = list.find((s) => s.status === 'OPEN') || null;
+    res.json({ sessions: list, activeShift, config });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 5. Update Pengaturan Fleksibel Shift (Wajib Kas Awal ON/OFF, Wajib Tutup Buku ON/OFF)
+app.put('/api/saas/shifts/config', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const cur = { ...DEFAULT_SHIFT_CONFIG, ...(await loadDraftJson(tenantId, 'shift_config_v1', {})) };
+    const next = {
+      requireOpeningCash: req.body?.requireOpeningCash !== undefined ? Boolean(req.body.requireOpeningCash) : cur.requireOpeningCash,
+      requireClosingReport: req.body?.requireClosingReport !== undefined ? Boolean(req.body.requireClosingReport) : cur.requireClosingReport,
+      qrRotationSeconds: req.body?.qrRotationSeconds ? Math.max(15, Math.min(120, Number(req.body.qrRotationSeconds))) : cur.qrRotationSeconds,
+    };
+    await saveDraftJson(tenantId, 'shift_config_v1', next);
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('shifts_updated', { config: next });
+    }
+    res.json({ success: true, config: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 6. Buka Shift Kasir (Input Kas Fisik Awal — Fleksibel)
+app.post('/api/saas/shifts/open', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { employeeId, employeeName, shiftLabel, openingCash, skipCashInput, note } = req.body || {};
+    const sessions = await loadDraftJson(tenantId, 'shift_sessions_v1', []);
+    const list = Array.isArray(sessions) ? sessions : [];
+
+    // Jika sudah ada shift OPEN milik kasir yang sama, kembalikan shift aktif tsb
+    const existingOpen = list.find((s) => s.status === 'OPEN');
+    if (existingOpen) {
+      return res.json({ success: true, session: existingOpen, sessions: list, alreadyOpen: true });
+    }
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const docNo = `SHF-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+
+    const newSession = {
+      id: `SHIFT-${Date.now()}`,
+      docNo,
+      status: 'OPEN',
+      employeeId: String(employeeId || 'STAFF'),
+      employeeName: String(employeeName || 'Kasir'),
+      shiftLabel: String(shiftLabel || 'Shift Aktif'),
+      openedAt: now.toISOString(),
+      closedAt: null,
+      openingCash: skipCashInput ? 0 : Math.max(0, Math.round(Number(openingCash) || 0)),
+      skipCashInput: Boolean(skipCashInput),
+      openNote: note ? String(note).trim() : '',
+    };
+
+    const next = [newSession, ...list].slice(0, 300);
+    await saveDraftJson(tenantId, 'shift_sessions_v1', next);
+
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('shifts_updated', { activeShift: newSession, sessions: next });
+    }
+    res.status(201).json({ success: true, session: newSession, sessions: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 7. Tutup Shift & Simpan Laporan Keuangan Tutup Buku Per Shift
+app.post('/api/saas/shifts/:id/close', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { id } = req.params;
+    const body = req.body || {};
+    const sessions = await loadDraftJson(tenantId, 'shift_sessions_v1', []);
+    const list = Array.isArray(sessions) ? sessions : [];
+
+    let closedSession = null;
+    const next = list.map((s) => {
+      if (s.id !== id) return s;
+      const openingCash = Number(s.openingCash) || 0;
+      const cashSales = Math.max(0, Math.round(Number(body.cashSales) || 0));
+      const nonCashSales = Math.max(0, Math.round(Number(body.nonCashSales) || 0));
+      const totalSales = Math.max(0, Math.round(Number(body.totalSales) || cashSales + nonCashSales));
+      const cashExpenses = Math.max(0, Math.round(Number(body.cashExpenses) || 0));
+      const expectedCash = Math.max(0, openingCash + cashSales - cashExpenses);
+      const actualCash = Math.max(0, Math.round(Number(body.actualCash) || 0));
+      const cashVariance = actualCash - expectedCash;
+
+      closedSession = {
+        ...s,
+        status: 'CLOSED',
+        closedAt: new Date().toISOString(),
+        closedBy: String(body.closedBy || s.employeeName || 'Kasir'),
+        closeNote: body.note ? String(body.note).trim() : '',
+        summary: {
+          openingCash,
+          cashSales,
+          nonCashSales,
+          totalSales,
+          cashExpenses,
+          expectedCash,
+          actualCash,
+          cashVariance,
+          transactionCount: Math.max(0, Number(body.transactionCount) || 0),
+          voidCount: Math.max(0, Number(body.voidCount) || 0),
+          totalDiscount: Math.max(0, Math.round(Number(body.totalDiscount) || 0)),
+          methodBreakdown: body.methodBreakdown || {},
+        },
+      };
+      return closedSession;
+    });
+
+    if (!closedSession) {
+      return res.status(404).json({ error: 'Sesi shift tidak ditemukan.' });
+    }
+
+    await saveDraftJson(tenantId, 'shift_sessions_v1', next);
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('shifts_updated', { activeShift: null, latestClosed: closedSession, sessions: next });
+    }
+    res.json({ success: true, session: closedSession, sessions: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =========================================================================
+// OTORISASI KODE OTP ADMINISTRATOR (GAYA ENKA TEXTILE) + PUSH HP REAL-TIME
+// Mengunci akses masuk Back-Office & setiap edit data stok / perubahan sensitif
+// =========================================================================
+const OTP_SIGN_SECRET = process.env.OTP_SIGN_SECRET || 'POS_MART_ADMIN_OTP_SECRET_2026';
+const DEFAULT_OTP_CONFIG = {
+  requireOtpForBackoffice: true,
+  requireOtpForStockMutation: true,
+  backofficeSessionMinutes: 30,
+  mutationGraceMinutes: 0, // 0 = wajib OTP baru setiap perubahan stok/data; bisa diubah Admin ke 5/15 menit
+};
+
+function signOtpGrantToken(tenantId, scope, expiresAt) {
+  const sig = crypto
+    .createHmac('sha256', OTP_SIGN_SECRET)
+    .update(`${tenantId}:${scope}:${expiresAt}`)
+    .digest('hex')
+    .slice(0, 20);
+  return `OTPGRANT:${tenantId}:${scope}:${expiresAt}:${sig}`;
+}
+
+async function verifyAdminCredentialsDb(tenantId, usernameOrId, password) {
+  if (!password || typeof password !== 'string') return null;
+  const admins = await prisma.user.findMany({
+    where: { tenant_id: tenantId, role: 'Admin', is_active: true },
+  });
+  if (!admins || admins.length === 0) return null;
+  const uNorm = String(usernameOrId || '').trim().toLowerCase();
+  const matched = admins.find((a) => {
+    const passOk = a.password_hash === password;
+    if (!passOk) return false;
+    if (!uNorm) return true;
+    return (
+      String(a.id).toLowerCase() === uNorm ||
+      String(a.username || '').toLowerCase() === uNorm ||
+      String(a.name || '').toLowerCase() === uNorm
+    );
+  });
+  return matched || null;
+}
+
+async function loadActiveOtpChallenges(tenantId) {
+  const raw = await loadDraftJson(tenantId, 'otp_active_challenges_v1', []);
+  const list = Array.isArray(raw) ? raw : [];
+  const now = Date.now();
+  // Bersihkan challenge yang sudah lewat > 15 menit
+  return list.filter((c) => c && Number(c.expiresAt) + 10 * 60 * 1000 > now);
+}
+
+// 1. Ambil konfigurasi kebijakan OTP toko
+app.get('/api/saas/otp/config', async (req, res) => {
+  try {
+    const saved = await loadDraftJson(req.tenantId, 'otp_security_config_v1', {});
+    res.json({ config: { ...DEFAULT_OTP_CONFIG, ...(saved || {}) } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. Ubah konfigurasi kebijakan OTP (hanya dari Back-Office Admin)
+app.put('/api/saas/otp/config', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const cur = { ...DEFAULT_OTP_CONFIG, ...(await loadDraftJson(tenantId, 'otp_security_config_v1', {})) };
+    const b = req.body || {};
+    const next = {
+      requireOtpForBackoffice: b.requireOtpForBackoffice !== undefined ? Boolean(b.requireOtpForBackoffice) : cur.requireOtpForBackoffice,
+      requireOtpForStockMutation: b.requireOtpForStockMutation !== undefined ? Boolean(b.requireOtpForStockMutation) : cur.requireOtpForStockMutation,
+      backofficeSessionMinutes: b.backofficeSessionMinutes !== undefined ? Math.max(5, Math.min(240, Number(b.backofficeSessionMinutes) || 30)) : cur.backofficeSessionMinutes,
+      mutationGraceMinutes: b.mutationGraceMinutes !== undefined ? Math.max(0, Math.min(60, Number(b.mutationGraceMinutes) || 0)) : cur.mutationGraceMinutes,
+    };
+    await saveDraftJson(tenantId, 'otp_security_config_v1', next);
+    const io = getIo();
+    if (io) io.to(tenantId).emit('otp_config_updated', { config: next });
+    res.json({ ok: true, config: next });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 3. Minta Kode OTP Baru -> Otomatis kirim ke Akun Administrator & Push Notifikasi HP Administrator
+app.post('/api/saas/otp/request', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const {
+      scope = 'DATA_MUTATION',
+      actionLabel = 'Akses Fitur Terkunci',
+      requesterId = '',
+      requesterName = 'Staf Kasir',
+      requesterRole = 'Cashier',
+      requesterDeviceId = '',
+    } = req.body || {};
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const now = Date.now();
+    const expiresAt = now + 5 * 60 * 1000; // Berlaku 5 menit
+    const challengeId = `OTP-${now}-${crypto.randomInt(1000, 9999)}`;
+
+    const challenge = {
+      challengeId,
+      code,
+      scope: scope === 'BACKOFFICE_ACCESS' ? 'BACKOFFICE_ACCESS' : 'DATA_MUTATION',
+      actionLabel: String(actionLabel).slice(0, 140),
+      requesterId: String(requesterId || ''),
+      requesterName: String(requesterName || 'Kasir').slice(0, 60),
+      requesterRole: String(requesterRole || 'Cashier').slice(0, 30),
+      requesterDeviceId: String(requesterDeviceId || ''),
+      status: 'PENDING',
+      attempts: 0,
+      createdAt: new Date(now).toISOString(),
+      expiresAt,
+    };
+
+    const challenges = await loadActiveOtpChallenges(tenantId);
+    const nextChallenges = [challenge, ...challenges].slice(0, 40);
+    await saveDraftJson(tenantId, 'otp_active_challenges_v1', nextChallenges);
+
+    // Catat ke riwayat audit OTP
+    const logs = await loadDraftJson(tenantId, 'otp_audit_logs_v1', []);
+    const logEntry = {
+      challengeId,
+      scope: challenge.scope,
+      actionLabel: challenge.actionLabel,
+      requesterName: challenge.requesterName,
+      requesterRole: challenge.requesterRole,
+      status: 'PENDING',
+      createdAt: challenge.createdAt,
+    };
+    await saveDraftJson(tenantId, 'otp_audit_logs_v1', [logEntry, ...(Array.isArray(logs) ? logs : [])].slice(0, 200));
+
+    // A. Kirim Web Push Notification langsung ke Handphone Administrator
+    let pushResult = { sent: 0, total: 0 };
+    try {
+      pushResult = await broadcastPushNotification(
+        {
+          title: `🔐 Kode OTP Admin: ${code}`,
+          body: `${challenge.requesterName} (${challenge.requesterRole}) meminta izin:\n${challenge.actionLabel}\nBerlaku 5 menit.`,
+          tag: `otp-${challengeId}`,
+          url: '/backoffice/reports',
+        },
+        { adminOnly: true }
+      );
+    } catch (pushErr) {
+      console.warn('[otp] gagal kirim web push:', pushErr?.message);
+    }
+
+    // B. Ping real-time ke akun Administrator yang aktif via Socket.IO (TANPA membocorkan angka OTP ke jaringan publik!)
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('admin_otp_ping', {
+        challengeId,
+        scope: challenge.scope,
+        actionLabel: challenge.actionLabel,
+        requesterName: challenge.requesterName,
+        requesterRole: challenge.requesterRole,
+        requesterDeviceId: challenge.requesterDeviceId,
+        createdAt: challenge.createdAt,
+        expiresAt,
+      });
+    }
+
+    res.status(201).json({
+      ok: true,
+      challengeId,
+      expiresAt,
+      ttlSeconds: 300,
+      pushSent: pushResult.sent,
+      pushTotal: pushResult.total,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4. Verifikasi 6-Digit Kode OTP
+app.post('/api/saas/otp/verify', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { challengeId, code } = req.body || {};
+    if (!challengeId || !code) {
+      return res.status(400).json({ ok: false, error: 'Kode OTP 6 digit wajib diisi.' });
+    }
+
+    const cfg = { ...DEFAULT_OTP_CONFIG, ...(await loadDraftJson(tenantId, 'otp_security_config_v1', {})) };
+    const challenges = await loadActiveOtpChallenges(tenantId);
+    const idx = challenges.findIndex((c) => c.challengeId === challengeId);
+    if (idx === -1) {
+      return res.status(400).json({ ok: false, error: 'Sesi OTP tidak ditemukan atau sudah kedaluwarsa. Silakan minta OTP baru.' });
+    }
+
+    const ch = challenges[idx];
+    if (ch.status !== 'PENDING') {
+      return res.status(400).json({ ok: false, error: ch.status === 'REJECTED' ? 'Permintaan ini telah ditolak oleh Administrator.' : 'Kode OTP ini sudah pernah digunakan.' });
+    }
+    if (Date.now() > Number(ch.expiresAt)) {
+      challenges[idx] = { ...ch, status: 'EXPIRED' };
+      await saveDraftJson(tenantId, 'otp_active_challenges_v1', challenges);
+      return res.status(400).json({ ok: false, error: 'Kode OTP sudah kedaluwarsa (lewat 5 menit). Minta kode baru.' });
+    }
+
+    if (String(code).trim() !== String(ch.code)) {
+      const nextAttempts = (Number(ch.attempts) || 0) + 1;
+      challenges[idx] = {
+        ...ch,
+        attempts: nextAttempts,
+        status: nextAttempts >= 5 ? 'LOCKED' : 'PENDING',
+      };
+      await saveDraftJson(tenantId, 'otp_active_challenges_v1', challenges);
+      return res.status(400).json({
+        ok: false,
+        error: nextAttempts >= 5
+          ? 'Terlalu banyak percobaan salah (5x). Kode OTP dibatalkan demi keamanan.'
+          : `Kode OTP salah! Sisa kesempatan: ${5 - nextAttempts}x.`,
+      });
+    }
+
+    challenges[idx] = { ...ch, status: 'APPROVED', verifiedAt: new Date().toISOString() };
+    await saveDraftJson(tenantId, 'otp_active_challenges_v1', challenges);
+
+    const logs = await loadDraftJson(tenantId, 'otp_audit_logs_v1', []);
+    if (Array.isArray(logs)) {
+      await saveDraftJson(
+        tenantId,
+        'otp_audit_logs_v1',
+        logs.map((l) => (l.challengeId === challengeId ? { ...l, status: 'APPROVED', resolvedAt: new Date().toISOString() } : l))
+      );
+    }
+
+    const grantMinutes = ch.scope === 'BACKOFFICE_ACCESS'
+      ? Math.max(5, Number(cfg.backofficeSessionMinutes) || 30)
+      : Math.max(0, Number(cfg.mutationGraceMinutes) || 0);
+    const grantExpiresAt = Date.now() + (grantMinutes > 0 ? grantMinutes * 60 * 1000 : 15 * 1000);
+    const grantToken = signOtpGrantToken(tenantId, ch.scope, grantExpiresAt);
+
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('otp_challenge_resolved', {
+        challengeId,
+        status: 'APPROVED',
+        scope: ch.scope,
+        grantToken,
+        grantExpiresAt,
+        singleUse: grantMinutes === 0,
+      });
+    }
+
+    res.json({
+      ok: true,
+      scope: ch.scope,
+      grantToken,
+      grantExpiresAt,
+      singleUse: grantMinutes === 0,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// 5. Kotak Masuk OTP Khusus Akun Administrator (Terverifikasi Password Akun Admin di Server)
+app.post('/api/saas/otp/admin-inbox', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { adminUsername, adminPassword } = req.body || {};
+    const adminUser = await verifyAdminCredentialsDb(tenantId, adminUsername, adminPassword);
+    if (!adminUser) {
+      return res.status(403).json({ ok: false, error: 'Otorisasi ditolak: Kredensial Akun Administrator tidak valid.' });
+    }
+
+    const now = Date.now();
+    const challenges = await loadActiveOtpChallenges(tenantId);
+    const activeChallenges = challenges.filter((c) => c.status === 'PENDING' && Number(c.expiresAt) > now);
+    const recentLogs = await loadDraftJson(tenantId, 'otp_audit_logs_v1', []);
+
+    res.json({
+      ok: true,
+      adminName: adminUser.name || adminUser.username,
+      activeChallenges,
+      recentLogs: Array.isArray(recentLogs) ? recentLogs.slice(0, 30) : [],
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// 6. Setujui / Tolak Permintaan OTP dari HP Akun Administrator secara Real-Time (1-Klik Remote Approval)
+app.post('/api/saas/otp/remote-decision', async (req, res) => {
+  try {
+    const tenantId = req.tenantId;
+    const { challengeId, decision, adminUsername, adminPassword } = req.body || {};
+    const adminUser = await verifyAdminCredentialsDb(tenantId, adminUsername, adminPassword);
+    if (!adminUser) {
+      return res.status(403).json({ ok: false, error: 'Hanya Akun Administrator yang dapat menyetujui/menolak OTP.' });
+    }
+
+    const cfg = { ...DEFAULT_OTP_CONFIG, ...(await loadDraftJson(tenantId, 'otp_security_config_v1', {})) };
+    const challenges = await loadActiveOtpChallenges(tenantId);
+    const idx = challenges.findIndex((c) => c.challengeId === challengeId);
+    if (idx === -1) {
+      return res.status(404).json({ ok: false, error: 'Permintaan OTP tidak ditemukan atau sudah kedaluwarsa.' });
+    }
+
+    const ch = challenges[idx];
+    if (ch.status !== 'PENDING') {
+      return res.status(400).json({ ok: false, error: `Permintaan ini sudah berstatus ${ch.status}.` });
+    }
+
+    const approved = decision === 'APPROVE';
+    const nextStatus = approved ? 'APPROVED' : 'REJECTED';
+    challenges[idx] = {
+      ...ch,
+      status: nextStatus,
+      resolvedBy: adminUser.name || adminUser.username,
+      verifiedAt: new Date().toISOString(),
+    };
+    await saveDraftJson(tenantId, 'otp_active_challenges_v1', challenges);
+
+    const logs = await loadDraftJson(tenantId, 'otp_audit_logs_v1', []);
+    if (Array.isArray(logs)) {
+      await saveDraftJson(
+        tenantId,
+        'otp_audit_logs_v1',
+        logs.map((l) =>
+          l.challengeId === challengeId
+            ? { ...l, status: nextStatus, resolvedBy: adminUser.name || adminUser.username, resolvedAt: new Date().toISOString() }
+            : l
+        )
+      );
+    }
+
+    const grantMinutes = ch.scope === 'BACKOFFICE_ACCESS'
+      ? Math.max(5, Number(cfg.backofficeSessionMinutes) || 30)
+      : Math.max(0, Number(cfg.mutationGraceMinutes) || 0);
+    const grantExpiresAt = approved ? Date.now() + (grantMinutes > 0 ? grantMinutes * 60 * 1000 : 15 * 1000) : 0;
+    const grantToken = approved ? signOtpGrantToken(tenantId, ch.scope, grantExpiresAt) : '';
+
+    const io = getIo();
+    if (io) {
+      io.to(tenantId).emit('otp_challenge_resolved', {
+        challengeId,
+        status: nextStatus,
+        scope: ch.scope,
+        approvedBy: adminUser.name || adminUser.username,
+        grantToken,
+        grantExpiresAt,
+        singleUse: grantMinutes === 0,
+      });
+    }
+
+    res.json({ ok: true, status: nextStatus });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

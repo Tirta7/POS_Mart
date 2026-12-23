@@ -11,6 +11,7 @@ import { useInventoryStore } from '../../store/useInventoryStore';
 import { useCustomerStore } from '../../store/useCustomerStore';
 import { useSupplierStore } from '../../store/useSupplierStore';
 import { useSalesStore } from '../../store/useSalesStore';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 export const ExportImportSettings: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
@@ -79,6 +80,11 @@ export const ExportImportSettings: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Pulihkan (Restore) Backup Penuh: ${file.name}`,
+    });
+    if (!otpOk) return;
     if (!confirm(`Pulihkan (Restore) Backup Penuh dari "${file.name}"?\n\nSemua produk, foto produk, varian, Visual AI, paket bundle, pelanggan, supplier, dan pengaturan toko akan disinkronkan ke PC ini (lisensi PC ini tetap aman).`)) {
       return;
     }
@@ -163,6 +169,11 @@ export const ExportImportSettings: React.FC = () => {
 
   const handleExecuteImport = async () => {
     if (!parsedData) return;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Import Excel Master Stok (${parsedData.products.length} Produk)`,
+    });
+    if (!otpOk) return;
 
     try {
       setIsImporting(true);

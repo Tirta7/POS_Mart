@@ -98,31 +98,41 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function broadcast(payload) {
+export async function broadcastPushNotification(payload, options = {}) {
   const subs = loadSubs();
+  const targetSubs = options?.adminOnly
+    ? subs.filter((s) => !s.role || s.role === 'Admin')
+    : subs;
   const json = JSON.stringify(payload);
-  const alive = [];
+  const deadEndpoints = new Set();
   let sent = 0;
 
-  await Promise.all(subs.map(async (sub) => {
+  await Promise.all(targetSubs.map(async (sub) => {
     try {
-      await webpush.sendNotification(sub, json, { TTL: 60 * 60, urgency: 'high', timeout: 10_000 });
-      alive.push(sub);
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: sub.keys },
+        json,
+        { TTL: 60 * 60, urgency: 'high', timeout: 10_000 }
+      );
       sent++;
     } catch (err) {
       // 404/410 = subscription kadaluarsa / device sudah unsubscribe → buang.
       if (err?.statusCode === 404 || err?.statusCode === 410) {
         console.log('[push] subscription kadaluarsa dihapus');
+        deadEndpoints.add(sub.endpoint);
       } else {
         console.warn('[push] gagal kirim:', err?.statusCode, err?.body || err?.message);
-        alive.push(sub);
       }
     }
   }));
 
-  if (alive.length !== subs.length) saveSubs(alive);
-  return { sent, total: subs.length };
+  if (deadEndpoints.size > 0) {
+    saveSubs(subs.filter((s) => !deadEndpoints.has(s.endpoint)));
+  }
+  return { sent, total: targetSubs.length, allTotal: subs.length };
 }
+
+const broadcast = (payload) => broadcastPushNotification(payload);
 
 /** Connect-style middleware: (req, res, next) */
 export function pushApiMiddleware() {
@@ -142,7 +152,13 @@ export function pushApiMiddleware() {
           return send(res, 400, { error: 'Subscription tidak valid' });
         }
         const subs = loadSubs().filter((s) => s.endpoint !== sub.endpoint);
-        subs.push({ endpoint: sub.endpoint, keys: sub.keys });
+        subs.push({
+          endpoint: sub.endpoint,
+          keys: sub.keys,
+          role: typeof sub.role === 'string' ? sub.role : 'Admin',
+          userName: typeof sub.userName === 'string' ? sub.userName.slice(0, 80) : undefined,
+          updatedAt: new Date().toISOString(),
+        });
         saveSubs(subs);
         return send(res, 200, { ok: true, total: subs.length });
       }

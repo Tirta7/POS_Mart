@@ -168,6 +168,43 @@ const LoginPage: React.FC<{ onLogin: () => void }> = ({ onLogin }) => {
           </button>
         </form>
 
+        <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+          <a
+            href="/qr-absensi"
+            style={{
+              flex: 1,
+              textAlign: 'center',
+              textDecoration: 'none',
+              padding: '8px 10px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: 700,
+              background: 'rgba(15, 23, 42, 0.08)',
+              color: 'var(--lg-text)',
+              border: '1px solid var(--lg-sep)',
+            }}
+          >
+            📺 Layar Monitor QR Absensi
+          </a>
+          <a
+            href="/absensi"
+            style={{
+              flex: 1,
+              textAlign: 'center',
+              textDecoration: 'none',
+              padding: '8px 10px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: 700,
+              background: 'rgba(37, 99, 235, 0.1)',
+              color: '#2563eb',
+              border: '1px solid rgba(37, 99, 235, 0.25)',
+            }}
+          >
+            📱 Scan Absen (HP)
+          </a>
+        </div>
+
         <footer className="lg-footer">
           <ShieldCheck size={13} />
           <span>Akun terhubung dengan Data Karyawan</span>

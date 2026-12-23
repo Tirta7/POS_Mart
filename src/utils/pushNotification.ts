@@ -75,7 +75,7 @@ export async function isSubscribed() {
 }
 
 /** Minta izin + subscribe device ini. Harus dipanggil dari aksi user (tap/klik). */
-export async function enablePush() {
+export async function enablePush(meta?: { role?: string; userName?: string }) {
   const support = getPushSupport();
   if (!support.ok) throw new Error(support.reason ?? 'unsupported');
 
@@ -98,7 +98,11 @@ export async function enablePush() {
   const save = await fetch(`${API}/subscribe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(sub.toJSON()),
+    body: JSON.stringify({
+      ...sub.toJSON(),
+      role: meta?.role || 'Admin',
+      userName: meta?.userName,
+    }),
   });
   if (!save.ok) throw new Error('server');
 }

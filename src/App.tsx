@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useEffect, lazy, Suspense } from 'react';
 import { useSettingsStore } from './store/useSettingsStore';
 import { useInventoryStore } from './store/useInventoryStore';
@@ -14,6 +14,8 @@ import BroadcastToast from './components/BroadcastToast';
 import UpdateWatcher from './components/UpdateWatcher';
 import LicenseLockScreen from './components/LicenseLockScreen';
 import AiCustomerServiceWidget from './components/AiCustomerServiceWidget';
+import AdminOtpGateModal from './components/AdminOtpGateModal';
+import AdminOtpInboxToast from './components/AdminOtpInboxToast';
 
 // Retry wrapper untuk lazy route jika koneksi sempat putus atau server baru saja restart
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -45,6 +47,8 @@ const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const CustomerFacingDisplay = lazyWithRetry(() => import('./pages/CustomerFacingDisplay'));
 const EmployeeStockOpname = lazyWithRetry(() => import('./pages/EmployeeStockOpname'));
 const PromoLandingPage = lazyWithRetry(() => import('./pages/PromoLandingPage'));
+const EmployeeAttendanceQrPage = lazyWithRetry(() => import('./pages/EmployeeAttendanceQrPage'));
+const AttendanceQrMonitorPage = lazyWithRetry(() => import('./pages/AttendanceQrMonitorPage'));
 
 // Fallback spinner saat transisi antar halaman
 const RouteLoading = () => (
@@ -54,11 +58,23 @@ const RouteLoading = () => (
   </div>
 );
 
-// Route guard — jika belum login, redirect ke /login
+// Route guard — jika belum login, redirect ke /login (simpan tujuan awal mis. /absensi atau /so)
 const RequireAuth = ({ children }: { children: React.ReactNode }) => {
   const { currentUser } = useAuthStore();
-  if (!currentUser) return <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (!currentUser) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   return <>{children}</>;
+};
+
+const LoginRouteSlot = () => {
+  const { currentUser } = useAuthStore();
+  const location = useLocation();
+  const from = (location.state as any)?.from;
+  if (currentUser) {
+    const dest = typeof from === 'string' && from.startsWith('/') && !from.startsWith('/login') ? from : '/';
+    return <Navigate to={dest} replace />;
+  }
+  return <LoginPage onLogin={() => { /* handled by store */ }} />;
 };
 
 function App() {
@@ -254,20 +270,26 @@ function App() {
       <Suspense fallback={<RouteLoading />}>
         <Routes>
           {/* Login Route */}
-          <Route
-            path="/login"
-            element={
-              currentUser
-                ? <Navigate to="/" replace />
-                : <LoginPage onLogin={() => { /* handled by store */ }} />
-            }
-          />
+          <Route path="/login" element={<LoginRouteSlot />} />
 
           {/* Customer Facing Display (CFD) - Layar Pelanggan Bebas Akses Tanpa Login */}
           <Route path="/cfd" element={<CustomerFacingDisplay />} />
 
+          {/* Layar Kiosk / Monitor QR Absensi Dinamis (Terpisah dari Back-Office) */}
+          <Route path="/qr-absensi" element={<AttendanceQrMonitorPage />} />
+
           {/* Landing Page Penjualan POS Mart (Publik Tanpa Login) */}
           <Route path="/promo" element={<PromoLandingPage />} />
+
+          {/* Halaman Mobile Absensi QR Dinamis Karyawan */}
+          <Route
+            path="/absensi"
+            element={
+              <RequireAuth>
+                <EmployeeAttendanceQrPage />
+              </RequireAuth>
+            }
+          />
 
           {/* Halaman Mobile Blind Stock Opname (SO) Khusus Karyawan */}
           <Route
@@ -314,6 +336,8 @@ function App() {
         </Routes>
       </Suspense>
       <GlobalNotification />
+      <AdminOtpInboxToast />
+      <AdminOtpGateModal />
       <BroadcastToast />
       <UpdateWatcher />
       <LicenseLockScreen />

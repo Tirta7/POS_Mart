@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useSupplierStore } from '../../store/useSupplierStore';
 import { Plus, Building2, Edit2, Trash2, X, Save } from 'lucide-react';
 import type { Supplier } from '../../types';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 const SupplierData: React.FC = () => {
   const { suppliers, addSupplier, updateSupplier, deleteSupplier } = useSupplierStore();
@@ -17,14 +18,24 @@ const SupplierData: React.FC = () => {
 
   const [error, setError] = useState('');
 
-  const openAdd = () => {
+  const openAdd = async () => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: 'Tambah Data Supplier Baru',
+    });
+    if (!ok) return;
     setEditTarget(null);
     setForm({ name: '', contact: '', phone: '', paymentTermDays: 0 });
     setError('');
     setModalOpen(true);
   };
 
-  const openEdit = (sup: Supplier) => {
+  const openEdit = async (sup: Supplier) => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Edit Data Supplier: ${sup.name}`,
+    });
+    if (!ok) return;
     setEditTarget(sup);
     setForm({
       name: sup.name,
@@ -56,6 +67,12 @@ const SupplierData: React.FC = () => {
   };
 
   const handleDelete = async (id: string) => {
+    const sup = suppliers.find((s) => s.id === id);
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Hapus Data Supplier: ${sup?.name || id}`,
+    });
+    if (!ok) return;
     if (confirm('Yakin ingin menghapus supplier ini?')) {
       try {
         await deleteSupplier(id);

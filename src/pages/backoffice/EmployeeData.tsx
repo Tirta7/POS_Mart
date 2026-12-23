@@ -3,6 +3,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { UserPlus, Users, Edit2, Trash2, X, Eye, EyeOff, Save } from 'lucide-react';
 import type { Employee } from '../../types';
 import { SHIFT_OPTIONS, shiftLabel, type ShiftCode } from '../../components/ShiftLabel';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 const EMPTY_EMP: Omit<Employee, 'id'> = {
   name: '',
@@ -23,7 +24,12 @@ const EmployeeData: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
 
-  const openAdd = () => {
+  const openAdd = async () => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: 'Tambah Akun Karyawan Baru',
+    });
+    if (!ok) return;
     setEditTarget(null);
     setForm(EMPTY_EMP);
     setError('');
@@ -31,7 +37,12 @@ const EmployeeData: React.FC = () => {
     setModalOpen(true);
   };
 
-  const openEdit = (emp: Employee) => {
+  const openEdit = async (emp: Employee) => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Edit Data & Hak Akses Karyawan: ${emp.name}`,
+    });
+    if (!ok) return;
     setEditTarget(emp);
     setForm({ name: emp.name, role: emp.role, pin: emp.pin, username: emp.username, password: emp.password, isActive: emp.isActive, shift: emp.shift || 'A' });
     setError('');
@@ -56,7 +67,13 @@ const EmployeeData: React.FC = () => {
     setModalOpen(false);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
+    const emp = employees.find((e) => e.id === id);
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Hapus Akun Karyawan: ${emp?.name || id}`,
+    });
+    if (!ok) return;
     if (confirm('Hapus karyawan ini?')) deleteEmployee(id);
   };
 

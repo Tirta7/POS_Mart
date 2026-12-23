@@ -25,6 +25,7 @@ import { CashAccountsTab } from '../../components/CashAccountsTab';
 import { TaxAnalyticsTab } from '../../components/TaxAnalyticsTab';
 import { SoAuditAdminTab } from '../../components/SoAuditAdminTab';
 import { PromoSimulatorTab } from '../../components/PromoSimulatorTab';
+import { AttendanceShiftAdminTab } from '../../components/AttendanceShiftAdminTab';
 import {
   fetchExpensesFromServer,
   loadLocalExpenses,
@@ -39,6 +40,7 @@ import {
   type CashManualEntry,
 } from '../../utils/cashAccounts';
 import { getSocket } from '../../utils/socket';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 const Reports: React.FC = () => {
   const navigate = useNavigate();
@@ -63,7 +65,7 @@ const Reports: React.FC = () => {
     fetchSuppliers();
   }, [fetchSales, fetchProducts, fetchSuppliers]);
 
-  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'tax' | 'so-audit' | 'promo-sim' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
+  const [activeTab, setActiveTab] = useState<'sales' | 'expenses' | 'cash-accounts' | 'tax' | 'so-audit' | 'promo-sim' | 'attendance-shift' | 'low-stock' | 'supplier-debts' | 'apriori'>('sales');
   const [expenses, setExpenses] = useState<OperationalExpense[]>(() => loadLocalExpenses());
   const [cashAccounts, setCashAccounts] = useState<CashAccount[]>(() => loadLocalCashData().accounts);
   const [cashEntries, setCashEntries] = useState<CashManualEntry[]>(() => loadLocalCashData().entries);
@@ -173,6 +175,11 @@ const Reports: React.FC = () => {
   const [sortBy, setSortBy] = useState<'latest' | 'oldest'>('latest');
   const [specialPriceOnly, setSpecialPriceOnly] = useState(false);
   const [wholesaleOnly, setWholesaleOnly] = useState(false);
+  const [visibleSalesLimit, setVisibleSalesLimit] = useState(120);
+
+  useEffect(() => {
+    setVisibleSalesLimit(120);
+  }, [searchQuery, startDate, endDate, paymentMethod, sortBy, specialPriceOnly, wholesaleOnly]);
 
   // Detail Modal for Sales / Custom Price
   const [selectedSaleDetail, setSelectedSaleDetail] = useState<any | null>(null);
@@ -195,13 +202,37 @@ const Reports: React.FC = () => {
   // Export choice modal
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
-  const formatIDR = (n: number) => 'Rp ' + (Number(n) || 0).toLocaleString('id-ID');
+  const formatIDR = (n: number) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+
+  const requestEditInvoice = async (sale: SalesTransaction) => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Edit / Koreksi Invoice Penjualan ${sale.id}`,
+    });
+    if (ok) setEditingInvoiceSale(sale);
+  };
+
+  const requestReturnInvoice = async (sale: SalesTransaction) => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Retur Barang Penjualan ${sale.id}`,
+    });
+    if (ok) setReturnSale(sale);
+  };
+
+  const requestVoidInvoice = async (sale: SalesTransaction) => {
+    const ok = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Batalkan (VOID) Transaksi ${sale.id}`,
+    });
+    if (ok) setVoidSaleTarget(sale);
+  };
 
   const cleanNotes = (rawNotes?: string | null): string => {
     if (!rawNotes) return '';
     return rawNotes
-      .replace(/\[(?:DISCOUNT|DISKON):\d+\]/gi, '')
-      .replace(/\[(?:SHIPPING|ONGKIR):\d+\]/gi, '')
+      .replace(/\[(?:DISCOUNT|DISKON|SHIPPING|ONGKIR|TENDERED|CHANGE|BAYAR|KEMBALIAN|TAX|DPP):\d+\]/gi, '')
+      .replace(/\[ACC:[^\]]+\]/gi, '')
       .split('|')
       .map(s => s.trim())
       .filter(Boolean)
@@ -264,7 +295,8 @@ const Reports: React.FC = () => {
         }
       });
 
-      const profitMargin = (sale.subtotal || sale.total) - totalPurchasePrice;
+      const netSaleRevenue = Math.max(0, (Number(sale.total || sale.subtotal) || 0) - (Number(sale.tax) || 0));
+      const profitMargin = sale.status === 'VOID' ? 0 : Math.round(netSaleRevenue - totalPurchasePrice);
 
       const hasSpecialPrice = (sale.items || []).some(it => it.isCustomPrice);
       const specialPriceCount = (sale.items || []).filter(it => it.isCustomPrice).length;
@@ -393,11 +425,12 @@ const Reports: React.FC = () => {
     return enrichedSales.filter(s => (s.paymentStatus === 'PARTIAL' || s.paymentStatus === 'UNPAID') && s.status !== 'VOID').length;
   }, [enrichedSales]);
 
-  // Summaries (terkoneksi langsung dengan Pengeluaran Operasional)
-  const totalRevenue = enrichedSales.reduce((sum, sale) => sum + (sale.total || sale.subtotal || 0), 0);
-  const totalTransactions = enrichedSales.length;
-  const totalProfit = enrichedSales.reduce((sum, sale) => sum + sale.profitMargin, 0);
-  const totalSubtotal = enrichedSales.reduce((sum, sale) => sum + (sale.subtotal || sale.total || 0), 0);
+  // Summaries (terkoneksi langsung dengan Pengeluaran Operasional & mengabaikan nota VOID)
+  const nonVoidEnrichedSales = useMemo(() => enrichedSales.filter(s => s.status !== 'VOID'), [enrichedSales]);
+  const totalRevenue = nonVoidEnrichedSales.reduce((sum, sale) => sum + (sale.total || sale.subtotal || 0), 0);
+  const totalTransactions = nonVoidEnrichedSales.length;
+  const totalProfit = nonVoidEnrichedSales.reduce((sum, sale) => sum + sale.profitMargin, 0);
+  const totalSubtotal = nonVoidEnrichedSales.reduce((sum, sale) => sum + (sale.subtotal || sale.total || 0), 0);
   const avgPerNota = totalTransactions ? Math.round(totalRevenue / totalTransactions) : 0;
   const totalAllExpenses = useMemo(
     () => expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
@@ -514,6 +547,11 @@ const Reports: React.FC = () => {
       alert("Masukkan nominal pembayaran yang valid!");
       return;
     }
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Bayar Hutang Supplier ${selectedDebtSupplier.name} (${formatIDR(debtAmount)})`,
+    });
+    if (!otpOk) return;
 
     setIsPayingDebt(true);
     try {
@@ -632,7 +670,7 @@ const Reports: React.FC = () => {
       {/* =====================================================================
           2. ANALYTICS KPI CARDS (HANYA UNTUK LAPORAN PENJUALAN & HUTANG)
           ===================================================================== */}
-      {activeTab !== 'apriori' && activeTab !== 'tax' && activeTab !== 'so-audit' && activeTab !== 'promo-sim' && (
+      {activeTab !== 'apriori' && activeTab !== 'tax' && activeTab !== 'so-audit' && activeTab !== 'promo-sim' && activeTab !== 'attendance-shift' && (
         <div style={{
           display: 'grid',
           gridTemplateColumns: isMobileScreen ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
@@ -986,6 +1024,26 @@ const Reports: React.FC = () => {
           <Sparkles size={14} color={activeTab === 'promo-sim' ? '#7c3aed' : '#64748b'} />
           <span>Simulator 100 Pembeli</span>
         </button>
+
+        {/* Tab 8: Absensi QR & Laporan Per Shift */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('attendance-shift')}
+          style={{
+            flex: isMobileScreen ? 1.2 : 'initial', border: 'none',
+            background: activeTab === 'attendance-shift' ? '#ffffff' : 'transparent',
+            color: activeTab === 'attendance-shift' ? '#0369a1' : '#475569',
+            borderRadius: '9px', padding: '7px 14px',
+            fontSize: '12.5px', fontWeight: activeTab === 'attendance-shift' ? 800 : 600,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'attendance-shift' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            transition: 'all 0.15s'
+          }}
+        >
+          <Wallet size={14} color={activeTab === 'attendance-shift' ? '#0369a1' : '#64748b'} />
+          <span>Absensi &amp; Shift</span>
+        </button>
       </div>
 
       {/* =====================================================================
@@ -1211,7 +1269,15 @@ const Reports: React.FC = () => {
             </div>
 
             {/* Desktop Table View */}
-            <div style={{ width: '100%', flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <div
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollTop + el.clientHeight >= el.scrollHeight - 260) {
+                  setVisibleSalesLimit((prev) => (prev < filteredSales.length ? prev + 120 : prev));
+                }
+              }}
+              style={{ width: '100%', flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
+            >
               <table style={{ width: '100%', minWidth: '1200px', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead>
                   <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', position: 'sticky', top: 0, zIndex: 10 }}>
@@ -1239,7 +1305,8 @@ const Reports: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    filteredSales.map((sale, idx) => {
+                    <>
+                    {filteredSales.slice(0, visibleSalesLimit).map((sale, idx) => {
                       const cashier = sale.employeeName || 'Administrator';
                       const marginPercent = sale.subtotal ? (sale.profitMargin / sale.subtotal) * 100 : 0;
                       const itemCount = (sale.items || []).reduce((acc, it) => acc + (it.qty || 1), 0);
@@ -1548,26 +1615,26 @@ const Reports: React.FC = () => {
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => setEditingInvoiceSale(sale)}
+                                    onClick={() => void requestEditInvoice(sale)}
                                     style={{
                                       background: '#eff6ff', border: '1px solid #bfdbfe', color: '#2563eb',
                                       borderRadius: '8px', padding: '5px 7px', fontSize: '11.5px', fontWeight: 700,
                                       display: 'inline-flex', alignItems: 'center', cursor: 'pointer'
                                     }}
-                                    title="Edit Invoice / Koreksi Transaksi"
+                                    title="Edit Invoice / Koreksi Transaksi (Wajib OTP Admin)"
                                   >
                                     <Edit3 size={13} />
                                   </button>
 
                                   <button
                                     type="button"
-                                    onClick={() => setReturnSale(sale)}
+                                    onClick={() => void requestReturnInvoice(sale)}
                                     style={{
                                       background: '#fff7ed', border: '1px solid #fdba74', color: '#c2410c',
                                       borderRadius: '8px', padding: '5px 7px', fontSize: '11.5px', fontWeight: 700,
                                       display: 'inline-flex', alignItems: 'center', cursor: 'pointer'
                                     }}
-                                    title="Retur Barang"
+                                    title="Retur Barang (Wajib OTP Admin)"
                                   >
                                     <RotateCcw size={13} />
                                   </button>
@@ -1605,7 +1672,34 @@ const Reports: React.FC = () => {
                           </td>
                         </tr>
                       );
-                    })
+                    })}
+                    {filteredSales.length > visibleSalesLimit && (
+                      <tr>
+                        <td colSpan={10} style={{ textAlign: 'center', padding: '14px', background: '#f8fafc' }}>
+                          <button
+                            type="button"
+                            onClick={() => setVisibleSalesLimit((prev) => prev + 120)}
+                            style={{
+                              background: '#ffffff', border: '1px solid #cbd5e1', color: '#334155',
+                              padding: '6px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', marginRight: '8px'
+                            }}
+                          >
+                            Muat 120 Nota Lagi ({filteredSales.length - visibleSalesLimit} tersisa)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVisibleSalesLimit(filteredSales.length)}
+                            style={{
+                              background: '#0f172a', border: 'none', color: '#ffffff',
+                              padding: '6px 14px', borderRadius: '8px', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                            }}
+                          >
+                            Tampilkan Semua ({filteredSales.length} Nota)
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+                    </>
                   )}
                 </tbody>
               </table>
@@ -1868,7 +1962,8 @@ const Reports: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                filteredSales.map((sale) => {
+                <>
+                {filteredSales.slice(0, visibleSalesLimit).map((sale) => {
                   const cashier = sale.employeeName || 'Administrator';
                   const pct = sale.subtotal ? (sale.profitMargin / sale.subtotal) * 100 : 0;
 
@@ -2075,7 +2170,32 @@ const Reports: React.FC = () => {
                       </div>
                     </div>
                   );
-                })
+                })}
+                {filteredSales.length > visibleSalesLimit && (
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', padding: '8px 0' }}>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleSalesLimit((prev) => prev + 120)}
+                      style={{
+                        background: '#ffffff', border: '1px solid #cbd5e1', color: '#334155',
+                        padding: '8px 14px', borderRadius: '10px', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer'
+                      }}
+                    >
+                      Muat 120 Lagi ({filteredSales.length - visibleSalesLimit} tersisa)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleSalesLimit(filteredSales.length)}
+                      style={{
+                        background: '#0f172a', border: 'none', color: '#ffffff',
+                        padding: '8px 14px', borderRadius: '10px', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer'
+                      }}
+                    >
+                      Semua ({filteredSales.length})
+                    </button>
+                  </div>
+                )}
+                </>
               )}
             </div>
 
@@ -2621,6 +2741,10 @@ const Reports: React.FC = () => {
 
       {activeTab === 'promo-sim' && (
         <PromoSimulatorTab />
+      )}
+
+      {activeTab === 'attendance-shift' && (
+        <AttendanceShiftAdminTab />
       )}
 
       {/* =====================================================================
@@ -3457,8 +3581,9 @@ const Reports: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setVoidSaleTarget(selectedSaleDetail);
+                      const target = selectedSaleDetail;
                       setSelectedSaleDetail(null);
+                      void requestVoidInvoice(target);
                     }}
                     style={{
                       background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '10px',
@@ -3478,8 +3603,9 @@ const Reports: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setEditingInvoiceSale(selectedSaleDetail);
+                        const target = selectedSaleDetail;
                         setSelectedSaleDetail(null);
+                        void requestEditInvoice(target);
                       }}
                       style={{
                         background: '#ffffff', border: '1.5px solid #2563eb', borderRadius: '10px',
@@ -3493,8 +3619,9 @@ const Reports: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setReturnSale(selectedSaleDetail);
+                        const target = selectedSaleDetail;
                         setSelectedSaleDetail(null);
+                        void requestReturnInvoice(target);
                       }}
                       style={{
                         background: '#fff7ed', border: '1.5px solid #fdba74', borderRadius: '10px',

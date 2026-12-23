@@ -1,7 +1,13 @@
 import React, { useState, useEffect, Suspense, Component } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useNavigate } from 'react-router-dom';
 import TopHeader from '../../components/backoffice/TopHeader';
 import SidebarMenu from '../../components/backoffice/SidebarMenu';
+import { AdminOtpChallengeCard } from '../../components/AdminOtpGateModal';
+import {
+  fetchOtpSecurityConfig,
+  hasValidBackofficeOtp,
+  loadCachedOtpConfig,
+} from '../../utils/adminOtp';
 
 const ContentLoading: React.FC = () => {
   const [slow, setSlow] = useState(false);
@@ -68,8 +74,59 @@ class BackofficeErrorBoundary extends Component<
 }
 
 const BackofficeLayout: React.FC = () => {
+  const navigate = useNavigate();
   // State drawer sidebar untuk tampilan mobile/tablet
   const [menuOpen, setMenuOpen] = useState(false);
+  const [otpChecked, setOtpChecked] = useState<boolean>(false);
+  const [requireBoOtp, setRequireBoOtp] = useState<boolean>(() => loadCachedOtpConfig().requireOtpForBackoffice);
+  const [otpUnlocked, setOtpUnlocked] = useState<boolean>(() => hasValidBackofficeOtp());
+
+  useEffect(() => {
+    let alive = true;
+    fetchOtpSecurityConfig().then((cfg) => {
+      if (!alive) return;
+      setRequireBoOtp(cfg.requireOtpForBackoffice);
+      setOtpUnlocked(hasValidBackofficeOtp() || !cfg.requireOtpForBackoffice);
+      setOtpChecked(true);
+    });
+    const onGrantChange = () => setOtpUnlocked(hasValidBackofficeOtp());
+    window.addEventListener('pos:bo-otp-changed', onGrantChange);
+    return () => {
+      alive = false;
+      window.removeEventListener('pos:bo-otp-changed', onGrantChange);
+    };
+  }, []);
+
+  if (!otpChecked && requireBoOtp && !otpUnlocked) {
+    return <ContentLoading />;
+  }
+
+  // GERBANG KUNCI OTP BACK-OFFICE (GAYA ENKA TEXTILE)
+  if (requireBoOtp && !otpUnlocked) {
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          background: 'linear-gradient(145deg, #090d16 0%, #0f172a 55%, #1e293b 100%)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '20px 16px',
+        }}
+      >
+        <AdminOtpChallengeCard
+          scope="BACKOFFICE_ACCESS"
+          actionLabel="Masuk ke Halaman Back-Office & Manajemen Toko"
+          cancelLabel="Kembali ke Kasir"
+          onVerified={() => setOtpUnlocked(true)}
+          onCancel={() => navigate('/', { replace: true })}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="bo-layout">

@@ -12,6 +12,7 @@ import {
 } from '../utils/expenses';
 
 import type { CashAccount } from '../utils/cashAccounts';
+import { ensureAdminOtp } from '../utils/adminOtp';
 
 interface Props {
   expenses: OperationalExpense[];
@@ -36,7 +37,10 @@ export const OperationalExpensesTab: React.FC<Props> = ({
   endDate,
   defaultPicName = 'Administrator',
 }) => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
 
   // Form states
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -134,7 +138,12 @@ export const OperationalExpensesTab: React.FC<Props> = ({
     }
   };
 
-  const handleStartEdit = (exp: OperationalExpense) => {
+  const handleStartEdit = async (exp: OperationalExpense) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Edit Catatan Pengeluaran: ${exp.title}`,
+    });
+    if (!otpOk) return;
     setEditingId(exp.id);
     setDate((exp.date || todayStr).slice(0, 10));
     setCategory(exp.category || 'Lainnya');
@@ -146,6 +155,11 @@ export const OperationalExpensesTab: React.FC<Props> = ({
   };
 
   const handleDelete = async (exp: OperationalExpense) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Hapus Catatan Pengeluaran: ${exp.title} (${formatIDR(exp.amount)})`,
+    });
+    if (!otpOk) return;
     if (!confirm(`Hapus catatan pengeluaran "${exp.title}" (${formatIDR(exp.amount)})?`)) return;
     const res = await deleteExpenseOnServer(exp.id);
     onExpensesChange(res.expenses);

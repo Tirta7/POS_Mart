@@ -41,6 +41,7 @@ import {
   type VisionProductProfile,
 } from '../../utils/visionAi';
 import { getSocket } from '../../utils/socket';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 import { 
   Plus, Save, CheckCircle, PackageCheck, Edit2, Trash2, X, ArrowDownToLine, 
@@ -172,6 +173,11 @@ const StockManagement: React.FC = () => {
   };
 
   const handleDeleteProduct = async (p: any) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Hapus Produk dari Stok: ${p.name}`,
+    });
+    if (!otpOk) return;
     const stockInfo = Number(p.stock) > 0 ? `\n\n⚠ Stok saat ini masih ${p.stock} ${p.unit || 'Pcs'} dan ikut hilang.` : '';
     const histInfo = `\n\nJika produk ini sudah pernah terjual, riwayat penjualan, invoice, dan mutasi stoknya TETAP tersimpan di laporan.`;
     if (!window.confirm(`Hapus produk "${p.name}"?${stockInfo}${histInfo}`)) return;
@@ -187,6 +193,11 @@ const StockManagement: React.FC = () => {
 
   const handleToggleActive = async (p: any) => {
     const toActive = p.isActive === false;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `${toActive ? 'Aktifkan' : 'Nonaktifkan'} Produk: ${p.name}`,
+    });
+    if (!otpOk) return;
     if (!toActive && !window.confirm(`Nonaktifkan "${p.name}"?\nProduk tidak akan tampil di Kasir POS sampai diaktifkan kembali.`)) return;
     const ok = await setProductActive(p.id, toActive);
     if (!ok) alert('Gagal mengubah status produk');
@@ -1084,6 +1095,11 @@ const StockManagement: React.FC = () => {
 
   // Posting dari drawer (item terpilih saja, bisa dari beberapa draf) — ANTI-MENTAL: hanya hapus item yang benar-benar tersimpan!
   const handlePostFromDrawer = async (items: any[]): Promise<string> => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Posting ${items.length} Item Draf Penerimaan Barang ke Stok`,
+    });
+    if (!otpOk) throw new Error('Otorisasi Kode OTP Administrator dibatalkan.');
     const ref = makeGrNumber();
     const { succeededItems, failedItems } = await applyItemsToStock(items, ref);
 
@@ -1115,6 +1131,11 @@ const StockManagement: React.FC = () => {
   // Posting seluruh draft — ANTI-MENTAL: hanya hapus item yang benar-benar tersimpan di PostgreSQL!
   const handlePosting = async () => {
     if (draftItems.length === 0 || isSubmitting) return;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Posting ${draftItems.length} Item Draf ke Stok Aktif`,
+    });
+    if (!otpOk) return;
     setIsSubmitting(true);
     
     try {
@@ -1149,7 +1170,12 @@ const StockManagement: React.FC = () => {
     }
   };
 
-  const handleEditClick = (p: any) => {
+  const handleEditClick = async (p: any) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Edit Data Stok & Harga: ${p.name}`,
+    });
+    if (!otpOk) return;
     setEditingId(p.id);
     setProductId(p.boxBarcode || p.barcode || p.id || '');
     setBoxBarcode(p.boxBarcode || p.barcode || p.id || '');
@@ -1224,7 +1250,12 @@ const StockManagement: React.FC = () => {
     return 'Rp ' + Math.round(Number(num) || 0).toLocaleString('id-ID');
   };
 
-  const openRestockModal = (p: any) => {
+  const openRestockModal = async (p: any) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Restock / Tambah Stok Barang: ${p.name}`,
+    });
+    if (!otpOk) return;
     setRestockProduct(p);
     const boxCap = Number(p.boxCapacity) || 1;
     const unitPrice = Number(p.purchasePrice) || 0;
@@ -1455,6 +1486,11 @@ const StockManagement: React.FC = () => {
 
   const handleBulkMoveCategory = async () => {
     if (bulkSelectedIds.length === 0 || !bulkTargetCategory.trim() || isBulkActionRunning) return;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Pindah Kategori Massal (${bulkSelectedIds.length} Produk)`,
+    });
+    if (!otpOk) return;
     setIsBulkActionRunning(true);
     try {
       const res = await fetch('/api/saas/products/bulk-action', {
@@ -1478,6 +1514,11 @@ const StockManagement: React.FC = () => {
 
   const handleBulkToggleActive = async (targetActive: boolean) => {
     if (bulkSelectedIds.length === 0 || isBulkActionRunning) return;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `${targetActive ? 'Aktifkan' : 'Nonaktifkan'} Massal (${bulkSelectedIds.length} Produk)`,
+    });
+    if (!otpOk) return;
     const ok = window.confirm(`${targetActive ? 'Aktifkan kembali' : 'Nonaktifkan'} ${bulkSelectedIds.length} produk terpilih?`);
     if (!ok) return;
     setIsBulkActionRunning(true);
@@ -1703,8 +1744,14 @@ const StockManagement: React.FC = () => {
           <button
             type="button"
             className="bo-btn bo-btn-secondary"
-            onClick={() => setIsOpnameOpen(true)}
-            title="Stok Opname cepat: cek fisik vs sistem & catat selisih mutasi"
+            onClick={async () => {
+              const ok = await ensureAdminOtp({
+                scope: 'DATA_MUTATION',
+                actionLabel: 'Stok Opname & Penyesuaian Selisih Stok',
+              });
+              if (ok) setIsOpnameOpen(true);
+            }}
+            title="Stok Opname cepat: cek fisik vs sistem & catat selisih mutasi (Wajib OTP Admin)"
             style={{
               height: '34px', padding: '0 11px', fontSize: '12px', borderRadius: '9px',
               backgroundColor: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8',
@@ -1745,7 +1792,13 @@ const StockManagement: React.FC = () => {
           <button
             type="button"
             className="bo-btn bo-btn-secondary"
-            onClick={() => setIsBulkPriceOpen(true)}
+            onClick={async () => {
+              const ok = await ensureAdminOtp({
+                scope: 'DATA_MUTATION',
+                actionLabel: 'Ubah Harga Jual Produk secara Massal',
+              });
+              if (ok) setIsBulkPriceOpen(true);
+            }}
             title="Naikkan atau turunkan harga banyak produk sekaligus per kategori atau pilihan"
             style={{
               height: '34px', padding: '0 11px', fontSize: '12px', borderRadius: '9px',
@@ -1759,7 +1812,16 @@ const StockManagement: React.FC = () => {
           <button
             type="button"
             className="bo-btn bo-btn-primary"
-            onClick={() => { resetForm(); setIsFormOpen(true); }}
+            onClick={async () => {
+              const ok = await ensureAdminOtp({
+                scope: 'DATA_MUTATION',
+                actionLabel: 'Tambah Produk Baru ke Katalog Stok',
+              });
+              if (ok) {
+                resetForm();
+                setIsFormOpen(true);
+              }
+            }}
             style={{
               height: '34px', padding: '0 13px', fontSize: '12px', borderRadius: '9px',
               backgroundColor: '#0f172a', borderColor: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px',

@@ -3,7 +3,8 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import ShiftLabel from '../ShiftLabel';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, Menu, X, ShoppingCart, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { LogOut, Menu, X, ShoppingCart, ShieldCheck, AlertTriangle, Lock } from 'lucide-react';
+import { revokeBackofficeOtp } from '../../utils/adminOtp';
 
 interface TopHeaderProps {
   onMenuToggle?: () => void;
@@ -59,6 +60,7 @@ const TopHeader: React.FC<TopHeaderProps> = ({ onMenuToggle, menuOpen }) => {
   }, []);
 
   const handleLogout = () => {
+    revokeBackofficeOtp();
     logout();
     navigate('/login');
   };
@@ -145,7 +147,14 @@ const TopHeader: React.FC<TopHeaderProps> = ({ onMenuToggle, menuOpen }) => {
       </div>
 
       <div className="bo-header-right">
-        <Link to="/" className="bo-nav-link bo-pos-link" aria-label="Ke Kasir POS" title="Ke Kasir POS">
+        <Link
+          to="/"
+          onClick={() => revokeBackofficeOtp()}
+          className="bo-nav-link bo-pos-link"
+          aria-label="Ke Kasir POS"
+          title="Kembali ke Kasir POS & kunci ulang Back-Office dengan OTP"
+        >
+          <Lock size={14} className="hide-mobile" style={{ opacity: 0.75 }} />
           <ShoppingCart size={18} className="show-mobile" />
           <span className="hide-mobile">Ke Kasir POS</span>
         </Link>

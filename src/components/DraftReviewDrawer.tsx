@@ -60,7 +60,7 @@ interface Props {
   onPost: (items: ReviewItem[]) => Promise<string> | string;
 }
 
-const idr = (n: number) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+const idr = (n: number) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
 
 const UNITS = ['Pcs', 'Bungkus', 'Renceng', 'Renteng', 'Sachet', 'Batang', 'Pack', 'Box', 'Pouch', 'Botol', 'Kaleng', 'Cup', 'Lusin', 'Slop', 'Sak', 'Butir', 'Kg', 'Gram', 'Liter', 'Dus'];
 const PRESET_MID_UNITS = ['Sak', 'Karung', 'Bal', 'Slop', 'Pack', 'Lusin', 'Renceng', 'Karton', 'Ikat'];

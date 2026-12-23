@@ -31,7 +31,9 @@ import UnregisteredProductModal from './components/UnregisteredProductModal';
 import QuickRestockModal from './components/QuickRestockModal';
 
 const BarcodeScannerCamera = lazy(() => import('./components/BarcodeScannerCamera'));
+const ShiftDrawerModal = lazy(() => import('./components/ShiftDrawerModal'));
 const BarcodeLabelModal = lazy(() => import('./components/BarcodeLabelModal'));
+import { ensureAdminOtp, revokeBackofficeOtp } from './utils/adminOtp';
 import { sendCfdUpdate, subscribeCfd } from './utils/cfdSync';
 import CfdLauncherModal from './components/CfdLauncherModal';
 import DeliveryPosView from './components/DeliveryPosView';
@@ -387,6 +389,27 @@ function App() {
   } | null>(null);
 
   // Payment Popup State & 4-Layer Anti-Double-Payment Lock
+  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [shiftForceOpen, setShiftForceOpen] = useState(false);
+  const [activeShiftDocNo, setActiveShiftDocNo] = useState<string | null>(null);
+  const [requireShiftClosingReport, setRequireShiftClosingReport] = useState(true);
+
+  // Cek status shift saat POS dimuat: jika toko mewajibkan kas awal & belum ada shift aktif -> paksa buka shift
+  useEffect(() => {
+    let cancelled = false;
+    import('./utils/shiftAttendance').then(async (m) => {
+      const data = await m.fetchShiftsFromServer();
+      if (cancelled) return;
+      setActiveShiftDocNo(data.activeShift ? data.activeShift.docNo : null);
+      setRequireShiftClosingReport(Boolean(data.config.requireClosingReport));
+      if (!data.activeShift && data.config.requireOpeningCash) {
+        setShiftForceOpen(true);
+        setShiftModalOpen(true);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   const [paymentPopupOpen, setPaymentPopupOpen] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [paymentErrorMsg, setPaymentErrorMsg] = useState<string | null>(null);
@@ -2175,8 +2198,14 @@ function App() {
         <div className="nav-links">
           <button 
             className="nav-btn active hide-mobile"
-            onClick={() => setRestockModalOpen(true)}
-            title="Restock Barang Cepat (Scan Barcode Dus/Slop/Pcs)"
+            onClick={async () => {
+              const ok = await ensureAdminOtp({
+                scope: 'DATA_MUTATION',
+                actionLabel: 'Restock Barang Cepat dari Halaman Kasir POS',
+              });
+              if (ok) setRestockModalOpen(true);
+            }}
+            title="Restock Barang Cepat (Wajib Kode OTP Administrator)"
             style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}
           >
             <Package size={15} />
@@ -2191,7 +2220,24 @@ function App() {
               </span>
             )}
           </button>
-          <button className="nav-btn hide-mobile">Shift &amp; Drawer</button>
+          <button
+            className="nav-btn"
+            onClick={() => { setShiftForceOpen(false); setShiftModalOpen(true); }}
+            title="Buka / Tutup Shift & Laporan Tutup Buku Kas Laci"
+            style={activeShiftDocNo ? { color: '#047857', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px' } : { display: 'flex', alignItems: 'center', gap: '5px' }}
+          >
+            <Clock size={15} color={activeShiftDocNo ? '#047857' : '#475569'} />
+            <span className="btn-label">{activeShiftDocNo ? 'Shift Aktif' : 'Shift'}</span>
+          </button>
+          <Link
+            to="/qr-absensi"
+            className="nav-btn"
+            title="Tampilkan Layar QR Absensi Dinamis Karyawan (Tanpa Masuk Back-Office)"
+            style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '5px', color: '#0f172a', fontWeight: 700 }}
+          >
+            <QrCode size={15} color="#059669" />
+            <span className="btn-label">QR Absen</span>
+          </Link>
           <button
             className="nav-btn"
             onClick={() => {
@@ -2227,7 +2273,20 @@ function App() {
           <img src="https://i.pravatar.cc/100?img=5" alt="Avatar" className="avatar" />
           <button
             className="pos-logout-btn"
-            onClick={handleLogout}
+            onClick={() => {
+              if (activeShiftDocNo && requireShiftClosingReport) {
+                const openClosing = window.confirm(
+                  `Shift ${activeShiftDocNo} masih AKTIF dan wajib Laporan Tutup Buku saat shift selesai.\n\nKlik OK untuk membuka Laporan Tutup Buku Shift sekarang, atau Batal jika hanya ingin keluar akun sementara.`
+                );
+                if (openClosing) {
+                  setShiftForceOpen(false);
+                  setShiftModalOpen(true);
+                  return;
+                }
+              }
+              revokeBackofficeOtp();
+              handleLogout();
+            }}
             title="Logout"
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: '4px', display: 'flex', alignItems: 'center' }}
           >
@@ -2538,7 +2597,7 @@ function App() {
                   )}
 
                   <Link
-                    to="/backoffice/printer-settings"
+                    to="/backoffice/settings"
                     onClick={() => setPrinterMenuOpen(false)}
                     style={{
                       display: 'flex',
@@ -5806,6 +5865,21 @@ function App() {
             })()}
           </div>
         </div>
+      )}
+
+      {/* MODAL BUKA / TUTUP SHIFT & KAS LACI */}
+      {shiftModalOpen && (
+        <Suspense fallback={null}>
+          <ShiftDrawerModal
+            open={shiftModalOpen}
+            forceOpenShift={shiftForceOpen}
+            onClose={() => setShiftModalOpen(false)}
+            onShiftChanged={(s) => {
+              setActiveShiftDocNo(s ? s.docNo : null);
+              if (s) setShiftForceOpen(false);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* MODAL CETAK LABEL STIKER BLUETOOTH / BROWSER (SINGLE & BULK) */}

@@ -10,6 +10,7 @@ import {
   LayoutList, LayoutGrid
 } from 'lucide-react';
 import type { Customer, CustomerOrder } from '../../types';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 import '../../styles/backoffice.css';
 
 export const CustomerData = () => {
@@ -265,6 +266,11 @@ export const CustomerData = () => {
       alert('Nama dan ID Pelanggan wajib diisi!');
       return;
     }
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `${modalMode === 'ADD' ? 'Tambah' : 'Edit'} Data Pelanggan: ${currentCustomer.name}`,
+    });
+    if (!otpOk) return;
 
     setIsSaving(true);
     try {
@@ -745,7 +751,12 @@ export const CustomerData = () => {
                             {!isRetail && (
                               <button 
                                 type="button"
-                                onClick={() => { 
+                                onClick={async () => { 
+                                  const otpOk = await ensureAdminOtp({
+                                    scope: 'DATA_MUTATION',
+                                    actionLabel: `Hapus Data Pelanggan: ${c.name}`,
+                                  });
+                                  if (!otpOk) return;
                                   if (window.confirm(`Hapus data pelanggan "${c.name}"?`)) {
                                     deleteCustomer(c.id).catch((err: any) => {
                                       alert(`Gagal menghapus: ${err?.message || 'Terjadi kesalahan'}`);
@@ -888,7 +899,12 @@ export const CustomerData = () => {
                       {!isRetail && (
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
+                            const otpOk = await ensureAdminOtp({
+                              scope: 'DATA_MUTATION',
+                              actionLabel: `Hapus Data Pelanggan: ${c.name}`,
+                            });
+                            if (!otpOk) return;
                             if (window.confirm(`Hapus data pelanggan "${c.name}"?`)) {
                               deleteCustomer(c.id).catch((err: any) => {
                                 alert(`Gagal menghapus: ${err?.message || 'Terjadi kesalahan'}`);
@@ -1011,7 +1027,12 @@ export const CustomerData = () => {
                       {!isRetail && (
                         <button 
                           type="button"
-                          onClick={() => { 
+                          onClick={async () => { 
+                            const otpOk = await ensureAdminOtp({
+                              scope: 'DATA_MUTATION',
+                              actionLabel: `Hapus Data Pelanggan: ${c.name}`,
+                            });
+                            if (!otpOk) return;
                             if (window.confirm(`Hapus data pelanggan "${c.name}"?`)) {
                               deleteCustomer(c.id).catch((err: any) => {
                                 alert(`Gagal menghapus: ${err?.message || 'Terjadi kesalahan'}`);

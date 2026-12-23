@@ -20,6 +20,7 @@ import {
   createCashEntryOnServer,
   type CashAccount,
 } from '../../utils/cashAccounts';
+import { ensureAdminOtp } from '../../utils/adminOtp';
 
 const BarcodeScannerCamera = lazy(() => import('../../components/BarcodeScannerCamera'));
 
@@ -660,6 +661,11 @@ const Purchases: React.FC = () => {
       'Stok barang akan bertambah setelah PO diterbitkan.'
     ].filter(l => l !== '').join('\n');
     if (!window.confirm(summary)) return;
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Terbitkan PO Pembelian Stok ${documentNo.trim()} (${items.length} Item)`,
+    });
+    if (!otpOk) return;
 
     setIsSubmitting(true);
     try {
