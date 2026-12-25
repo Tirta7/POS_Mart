@@ -596,7 +596,11 @@ const Purchases: React.FC = () => {
       }
       const base = Number(it.originalPrice) || 0;
       if (base > 0 && price > 0 && Math.abs(price - base) / base > 0.5) {
-        warnings.push(`${label}: harga beli ${formatIDR(price)} berbeda >50% dari HPP ${formatIDR(base)}.`);
+        warnings.push(`${label}: harga beli ${formatIDR(price)} berbeda >50% dari HPP lama ${formatIDR(base)}.`);
+      }
+      const effSell = Number(it.sellingPrice) > 0 ? Number(it.sellingPrice) : Number(product.sellingPrice || 0);
+      if (price > 0 && effSell > 0 && price >= effSell) {
+        warnings.push(`⚠️ BAHAYA JUAL RUGI — ${label}: Harga Beli Baru (${formatIDR(price)}) ≥ Harga Jual Ecer (${formatIDR(effSell)})! Naikkan kolom Harga Jual sebelum menerbitkan PO.`);
       }
     });
 

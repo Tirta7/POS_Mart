@@ -19,6 +19,7 @@ interface SalesState {
   fetchSales: () => Promise<void>;
   addSale: (sale: SalesTransaction) => Promise<AddSaleResult>;
   updateSale: (id: string, payload: any) => Promise<boolean>;
+  updateSaleItemHpp: (saleId: string, productId: string, unitCostAtTime: number) => Promise<boolean>;
   recordPayment: (id: string, payload: { amount: number; payment_method: string; cashier_id?: string; cashier_name?: string; note?: string }) => Promise<boolean>;
   recordReturn: (id: string, payload: { items: any[]; refund_method: string; reason?: string; employee_id?: string; employee_name?: string }) => Promise<boolean>;
   voidSale: (id: string, payload: { reason?: string; employee_id?: string; employee_name?: string }) => Promise<boolean>;
@@ -99,21 +100,32 @@ export const useSalesStore = create<SalesState>()(
                   notes: t.notes || undefined,
                   payments: t.payments || [],
                   returns: t.returns || [],
-                  items: (t.items || []).map((i: any) => ({
-                    productId: i.product_id,
-                    variantId: i.variant_id || undefined,
-                    variantName: i.variant_name || undefined,
-                    name: i.product?.name || 'Unknown',
-                    qty: i.quantity,
-                    price: i.price_at_time,
-                    subtotal: i.subtotal,
-                    originalPrice: i.original_price != null ? Number(i.original_price) : undefined,
-                    isCustomPrice: Boolean(i.is_custom_price),
-                    customPriceNote: i.custom_price_note || undefined,
-                    tierType: i.tier_type || undefined,
-                    tierUnit: i.tier_unit || undefined,
-                    tierMultiplier: i.tier_multiplier || 1
-                  }))
+                  items: (t.items || []).map((i: any) => {
+                    const rawItemNote = String(i.custom_price_note || '');
+                    const hppMatch = rawItemNote.match(/\[HPP:([\d.]+)\]/i);
+                    const parsedUnitCost = hppMatch ? Number(hppMatch[1]) : undefined;
+                    const cleanedItemNote = rawItemNote
+                      .replace(/\s*\|?\s*\[HPP:[\d.]+\]/gi, '')
+                      .replace(/^\|\s*|\s*\|$/g, '')
+                      .trim();
+                    return {
+                      id: i.id,
+                      productId: i.product_id,
+                      variantId: i.variant_id || undefined,
+                      variantName: i.variant_name || undefined,
+                      name: i.product?.name || 'Unknown',
+                      qty: i.quantity,
+                      price: i.price_at_time,
+                      subtotal: i.subtotal,
+                      originalPrice: i.original_price != null ? Number(i.original_price) : undefined,
+                      isCustomPrice: Boolean(i.is_custom_price),
+                      customPriceNote: cleanedItemNote || undefined,
+                      tierType: i.tier_type || undefined,
+                      tierUnit: i.tier_unit || undefined,
+                      tierMultiplier: i.tier_multiplier || 1,
+                      unitCostAtTime: parsedUnitCost && parsedUnitCost > 0 ? parsedUnitCost : undefined,
+                    };
+                  })
                 };
               });
               set({ sales: mapped });
@@ -286,6 +298,28 @@ export const useSalesStore = create<SalesState>()(
         } catch (err: any) {
           console.error("Gagal update invoice:", err);
           alert(`Koneksi server gagal: ${err.message}`);
+          return false;
+        }
+      },
+      updateSaleItemHpp: async (saleId, productId, unitCostAtTime) => {
+        try {
+          const res = await fetch(`/api/saas/transactions/${encodeURIComponent(saleId)}/item-hpp`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-tenant-id': 'TID-DEMO-123',
+            },
+            body: JSON.stringify({ product_id: productId, unit_cost_at_time: unitCostAtTime }),
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            alert(errData.error || 'Gagal memperbarui HPP historis nota.');
+            return false;
+          }
+          await get().fetchSales();
+          return true;
+        } catch (err: any) {
+          alert(`Koneksi gagal: ${err?.message || 'Error'}`);
           return false;
         }
       },

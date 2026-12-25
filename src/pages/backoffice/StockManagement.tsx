@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
+import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -73,9 +74,10 @@ const StockManagement: React.FC = () => {
     categories, addCategory, deleteCategory, editCategory, fetchProducts 
   } = useInventoryStore();
 
+  const location = useLocation();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
-  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT' | 'VISION' | 'EXPIRING'>('ALL');
+  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT' | 'VISION' | 'EXPIRING' | 'LOSS_HPP'>('ALL');
   const [bundles, setBundles] = useState<ProductBundle[]>(() => loadLocalBundles());
   const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
   const [isBulkPriceOpen, setIsBulkPriceOpen] = useState(false);
@@ -209,6 +211,12 @@ const StockManagement: React.FC = () => {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Sembako');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const q = params.get('editSearch');
+    if (q) setSearchQuery(q);
+  }, [location.search]);
   const [showInactive, setShowInactive] = useState(false);
   const [activeCategory, setActiveCategory] = useState('all');
   const [qty, setQty] = useState<number | string>('');
@@ -319,6 +327,7 @@ const StockManagement: React.FC = () => {
   const [restockQty, setRestockQty] = useState<number | string>('');
   const [restockPrice, setRestockPrice] = useState<number | string>('');
   const [restockBoxPrice, setRestockBoxPrice] = useState<number | string>('');
+  const [restockNewSellingPrice, setRestockNewSellingPrice] = useState<number | string>('');
   // Restock produk bervarian legacy: qty tambahan per varian lama + varian baru (opsional)
   const [restockVarQty, setRestockVarQty] = useState<Record<string, number | string>>({});
   const [restockNewVariants, setRestockNewVariants] = useState<VariantDraft[]>([]);
@@ -416,6 +425,55 @@ const StockManagement: React.FC = () => {
     if (numSellingPrice <= 0) {
       alert('Harga jual eceran (per satuan) harus diisi angka lebih besar dari 0.');
       return;
+    }
+
+    // VALIDASI ANTI-HUMAN-ERROR: Cegah salah input Harga 1 Dus ke HPP Satuan atau Harga Jual < HPP!
+    const checkUnitHpp = cleanNum(purchasePrice);
+    const checkBoxCap = Math.max(1, cleanNum(boxCapacity) || 1);
+    const checkWholesale = cleanNum(wholesalePrice);
+    const checkBoxPrice = cleanNum(boxPrice);
+    const checkMidCap = hasMidTier ? Math.max(1, cleanNum(midCapacity) || 1) : 0;
+    const checkMidPrice = hasMidTier ? cleanNum(midPrice) : 0;
+
+    if (checkUnitHpp > 0) {
+      const lossWarnings: string[] = [];
+      if (numSellingPrice <= checkUnitHpp) {
+        if (checkBoxCap <= 1 && checkUnitHpp >= numSellingPrice * 2) {
+          lossWarnings.push(
+            `• DETEKSI SALAH INPUT DUS vs SATUAN: HPP per ${unit} (Rp ${Math.round(checkUnitHpp).toLocaleString('id-ID')}) jauh lebih besar dari Harga Jual Eceran (Rp ${Math.round(numSellingPrice).toLocaleString('id-ID')}), sedangkan Isi per ${boxUnitName || 'Dus'} masih = 1! Kemungkinan Anda mengetik HARGA BELI 1 DUS/BAL ke kolom HPP Satuan.`
+          );
+        } else {
+          lossWarnings.push(
+            `• Harga Jual Eceran (Rp ${Math.round(numSellingPrice).toLocaleString('id-ID')}) ≤ Modal HPP (Rp ${Math.round(checkUnitHpp).toLocaleString('id-ID')}) — Rugi Rp ${Math.round(checkUnitHpp - numSellingPrice).toLocaleString('id-ID')}/${unit}`
+          );
+        }
+      }
+      if (checkWholesale > 0 && checkWholesale < checkUnitHpp) {
+        lossWarnings.push(
+          `• Harga Jual Grosir (Rp ${Math.round(checkWholesale).toLocaleString('id-ID')}) < Modal HPP (Rp ${Math.round(checkUnitHpp).toLocaleString('id-ID')})`
+        );
+      }
+      if (checkMidCap > 1 && checkMidPrice > 0 && checkMidPrice < checkUnitHpp * checkMidCap) {
+        lossWarnings.push(
+          `• Harga Jual ${midUnitName || 'Menengah'} (Rp ${Math.round(checkMidPrice).toLocaleString('id-ID')}) < Modal ${checkMidCap} ${unit} (Rp ${Math.round(checkUnitHpp * checkMidCap).toLocaleString('id-ID')})`
+        );
+      }
+      if (checkBoxCap > 1 && checkBoxPrice > 0 && checkBoxPrice < checkUnitHpp * checkBoxCap) {
+        lossWarnings.push(
+          `• Harga Jual ${boxUnitName || 'Dus'} (Rp ${Math.round(checkBoxPrice).toLocaleString('id-ID')}) < Modal 1 ${boxUnitName || 'Dus'} (Rp ${Math.round(checkUnitHpp * checkBoxCap).toLocaleString('id-ID')})`
+        );
+      }
+
+      if (lossWarnings.length > 0) {
+        const forceSave = window.confirm(
+          `⚠️ PERINGATAN ANTI-HUMAN-ERROR (POTENSI JUAL RUGI)!\n\n` +
+          `Produk: "${cleanName}"\n` +
+          `${lossWarnings.join('\n')}\n\n` +
+          `Klik BATAL untuk memperbaiki HPP / Isi per Dus / Harga Jual terlebih dahulu (Direkomendasikan).\n` +
+          `Klik OK hanya jika Anda benar-benar sengaja menjual produk ini di bawah modal.`
+        );
+        if (!forceSave) return;
+      }
     }
 
     // Varian: baris tanpa nama diabaikan. Jika ada varian, stok produk = total qty semua varian.
@@ -1263,6 +1321,7 @@ const StockManagement: React.FC = () => {
     setRestockQty('');
     setRestockPrice(unitPrice);
     setRestockBoxPrice(p.boxPurchasePrice ? Number(p.boxPurchasePrice) : Number((unitPrice * boxCap).toFixed(2)));
+    setRestockNewSellingPrice('');
     setRestockVarQty({});
     setRestockNewVariants([]);
   };
@@ -1299,6 +1358,19 @@ const StockManagement: React.FC = () => {
     const newTotalQty = oldQty + addedQty;
     // Hitung Harga Pokok Pembelian (HPP) baru dengan Moving Average (presisi desimal)
     const newAveragePrice = Number((((oldQty * oldPrice) + (addedQty * newPrice)) / newTotalQty).toFixed(4));
+    const curSell = Number(restockProduct.sellingPrice) || 0;
+    const nextSellInput = cleanNum(restockNewSellingPrice);
+    const effectiveNewSell = nextSellInput > 0 ? nextSellInput : curSell;
+
+    if (effectiveNewSell > 0 && newAveragePrice >= effectiveNewSell) {
+      const okLoss = window.confirm(
+        `⚠️ MODAL BARU MELAMPAUI HARGA JUAL!\n\n` +
+        `HPP Rata-rata Baru: Rp ${Math.round(newAveragePrice).toLocaleString('id-ID')} / ${restockProduct.unit}\n` +
+        `Harga Jual Eceran Saat Ini: Rp ${Math.round(effectiveNewSell).toLocaleString('id-ID')} / ${restockProduct.unit}\n\n` +
+        `Klik BATAL untuk menaikkan Harga Jual Eceran Baru pada kolom yang tersedia agar tidak terjual rugi di kasir!`
+      );
+      if (!okLoss) return;
+    }
 
     // Mencegah Race Condition: Jangan update stok di sini! Mutasi IN yang akan
     // menambah stok (increment) di database.
@@ -1306,7 +1378,13 @@ const StockManagement: React.FC = () => {
       ...restockProduct,
       purchasePrice: newAveragePrice,
       boxPurchasePrice: restockBoxCap > 1 ? Math.round(newAveragePrice * restockBoxCap) : undefined,
-      // Harga jual tidak diubah otomatis
+      ...(nextSellInput > 0 ? {
+        sellingPrice: nextSellInput,
+        // Jika harga grosir lama lebih rendah dari HPP baru, ikut sesuaikan minimal ke harga jual baru bila sebelumnya sama dengan harga ecer
+        ...(Number(restockProduct.wholesalePrice) > 0 && Number(restockProduct.wholesalePrice) <= newAveragePrice
+          ? { wholesalePrice: nextSellInput }
+          : {}),
+      } : {}),
     };
     delete payload.stock;
 
@@ -1477,6 +1555,26 @@ const StockManagement: React.FC = () => {
     return Math.ceil((target - Date.now()) / (1000 * 60 * 60 * 24));
   };
 
+  const isProductHppAboveSell = (p: any): boolean => {
+    if (p.isActive === false) return false;
+    const bCap = Number(p.boxCapacity) || 1;
+    const bBuy = Number(p.boxPurchasePrice) || 0;
+    const uBuy = Number(p.purchasePrice) || 0;
+    const effUnitCost = (bCap > 1 && bBuy > 0 && (uBuy <= 0 || Math.abs((bBuy / bCap) - uBuy) <= 2))
+      ? (bBuy / bCap)
+      : uBuy;
+    const sell = Number(p.sellingPrice) || 0;
+    const wh = Number(p.wholesalePrice) || 0;
+    if (effUnitCost <= 0) return false;
+    if (sell > 0 && effUnitCost >= sell) return true;
+    if (wh > 0 && effUnitCost > wh) return true;
+    return false;
+  };
+
+  const lossHppProductsCount = useMemo(() => {
+    return products.filter(isProductHppAboveSell).length;
+  }, [products]);
+
   const expiringSoonCount = useMemo(() => {
     return products.filter(p => {
       if (p.isActive === false) return false;
@@ -1606,6 +1704,9 @@ const StockManagement: React.FC = () => {
     if (stockFilter === 'EXPIRING') {
       const days = getExpiryDaysLeft(p.id);
       if (days === null || days > 30) return false;
+    }
+    if (stockFilter === 'LOSS_HPP') {
+      if (!isProductHppAboveSell(p)) return false;
     }
 
     // Search query
@@ -2052,6 +2153,22 @@ const StockManagement: React.FC = () => {
               >
                 ⏰ Exp {expiringSoonCount > 0 && `(${expiringSoonCount})`}
               </button>
+              {lossHppProductsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStockFilter(stockFilter === 'LOSS_HPP' ? 'ALL' : 'LOSS_HPP')}
+                  title="Produk yang HPP Modalnya tertulis lebih tinggi atau sama dengan Harga Jual (berpotensi minus/salah input Dus vs Pcs)"
+                  style={{
+                    padding: '3px 9px', fontSize: '11px', fontWeight: 800, borderRadius: '6px', border: 'none', cursor: 'pointer',
+                    background: stockFilter === 'LOSS_HPP' ? '#dc2626' : '#fef2f2',
+                    color: stockFilter === 'LOSS_HPP' ? '#ffffff' : '#b91c1c',
+                    boxShadow: '0 1px 2px rgba(220,38,38,0.12)',
+                    transition: 'all 0.15s'
+                  }}
+                >
+                  ⚠️ HPP &ge; Jual ({lossHppProductsCount})
+                </button>
+              )}
             </div>
 
             {/* Switch: tampilkan produk nonaktif */}
@@ -3464,6 +3581,41 @@ const StockManagement: React.FC = () => {
                         )}
                       </div>
 
+                      {newAvgPrice >= sellingPrice && (
+                        <div style={{ marginTop: '12px', padding: '10px 12px', background: '#fef2f2', border: '1.5px solid #fca5a5', borderRadius: '8px' }}>
+                          <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#b91c1c', marginBottom: '6px' }}>
+                            ⚠️ Modal Baru (Rp {newAvgPrice.toLocaleString('id-ID')}) ≥ Harga Jual Lama (Rp {sellingPrice.toLocaleString('id-ID')})!
+                          </div>
+                          <label style={{ fontSize: '11px', fontWeight: 700, color: '#7f1d1d', display: 'block', marginBottom: '4px' }}>
+                            Sesuaikan Harga Jual Eceran Baru (per {restockProduct.unit}):
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                            <input
+                              type="number"
+                              className="bo-input"
+                              placeholder={`Saran: Rp ${(Math.ceil((newAvgPrice * 1.08) / 500) * 500).toLocaleString('id-ID')}`}
+                              value={restockNewSellingPrice}
+                              onChange={(e) => setRestockNewSellingPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                              style={{ flex: 1, fontWeight: 800, borderColor: '#f87171', background: '#fff' }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setRestockNewSellingPrice(Math.ceil((newAvgPrice * 1.05) / 500) * 500)}
+                              style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fff', color: '#b91c1c', fontSize: '11px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              +5%
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRestockNewSellingPrice(Math.ceil((newAvgPrice * 1.1) / 500) * 500)}
+                              style={{ padding: '6px 8px', borderRadius: '6px', border: 'none', background: '#dc2626', color: '#fff', fontSize: '11px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              +10%
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Margin Progress Bar */}
                       <div style={{ marginTop: '16px', backgroundColor: '#fff', padding: '12px', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '12px', fontWeight: 'bold' }}>
@@ -4598,6 +4750,14 @@ const StockManagement: React.FC = () => {
                 )}
                 
                 {/* 3. Harga Jual Eceran */}
+                {Number(purchasePrice) > 0 && Number(sellingPrice) > 0 && Number(purchasePrice) >= Number(sellingPrice) && (
+                  <div style={{ padding: '10px 16px', background: '#fef2f2', borderBottom: '1px solid #fecaca', color: '#b91c1c', fontSize: '12px', fontWeight: 700, lineHeight: 1.45 }}>
+                    ⚠️ <strong>PERINGATAN JUAL RUGI:</strong> Modal HPP (Rp {Math.round(Number(purchasePrice)).toLocaleString('id-ID')}) lebih tinggi/sama dengan Harga Jual Eceran (Rp {Math.round(Number(sellingPrice)).toLocaleString('id-ID')}).
+                    {Number(boxCapacity) <= 1 && Number(purchasePrice) >= Number(sellingPrice) * 2
+                      ? ' Jika ini adalah Harga Beli 1 Dus/Bal, ubah "Isi Produk per 1 Dus" di atas terlebih dahulu!'
+                      : ' Naikkan Harga Jual di bawah agar tidak minus di Laporan.'}
+                  </div>
+                )}
                 <div className="ios-row-horiz" style={{ background: '#fff7f7' }}>
                   <div>
                     <label style={{ color: 'var(--primary)', fontWeight: 800 }}>1. Harga Jual Eceran (per {unit})</label>

@@ -116,6 +116,7 @@ export interface CustomerOrder {
   paymentMethod?: string;
   cashier?: string;
   items: {
+    id?: string;
     productId: string;
     variantId?: string;
     variantName?: string;
@@ -129,6 +130,7 @@ export interface CustomerOrder {
     tierType?: 'BOX' | 'MID' | 'RETAIL' | 'WHOLESALE';
     tierUnit?: string;
     tierMultiplier?: number;
+    unitCostAtTime?: number;
   }[];
 }
 
@@ -182,6 +184,7 @@ export interface SalesTransaction {
     }[];
   }[];
   items: {
+    id?: string;
     productId: string;
     variantId?: string;
     variantName?: string;
@@ -195,6 +198,7 @@ export interface SalesTransaction {
     tierType?: 'BOX' | 'MID' | 'RETAIL' | 'WHOLESALE';
     tierUnit?: string;
     tierMultiplier?: number;
+    unitCostAtTime?: number;
   }[];
 }
 

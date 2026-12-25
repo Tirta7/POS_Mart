@@ -44,7 +44,7 @@ import { ensureAdminOtp } from '../../utils/adminOtp';
 
 const Reports: React.FC = () => {
   const navigate = useNavigate();
-  const { sales, fetchSales } = useSalesStore();
+  const { sales, fetchSales, updateSaleItemHpp } = useSalesStore();
   const { products, fetchProducts } = useInventoryStore();
   const { suppliers, fetchSuppliers, paySupplierDebt } = useSupplierStore();
   const { customers } = useCustomerStore();
@@ -292,24 +292,40 @@ const Reports: React.FC = () => {
 
       let totalPurchasePrice = 0;
       const lossItemNames: string[] = [];
-      (sale.items || []).forEach(item => {
+      const enrichedItems = (sale.items || []).map(item => {
         const product = productMap.get(item.productId);
-        if (!product) return;
-        const boxCap = Number(product.boxCapacity) || 1;
-        const boxBuy = Number(product.boxPurchasePrice) || 0;
-        const unitCost = Number(product.purchasePrice) || 0;
         const multiplier = Number(item.tierMultiplier) || 1;
         const totalUnits = (Number(item.qty) || 1) * multiplier;
-        // Gunakan boxBuy/boxCap hanya bila masih sinkron dengan unitCost (presisi desimal faktur).
-        // Bila unitCost sudah diperbarui via Edit HPP / Restock / PO sehingga berbeda dari boxBuy lama, utamakan unitCost!
-        const useBoxPrecision = boxCap > 1 && boxBuy > 0 && (unitCost <= 0 || Math.abs((boxBuy / boxCap) - unitCost) <= 2);
-        const itemCost = useBoxPrecision ? (totalUnits / boxCap) * boxBuy : unitCost * totalUnits;
+        const hasLockedSnap = item.unitCostAtTime != null && Number(item.unitCostAtTime) > 0;
+
+        let resolvedBaseUnitCost = 0;
+        if (hasLockedSnap) {
+          // Utamakan Snapshot HPP Historis saat transaksi terjadi (kenaikan modal baru tidak mengubah nota lama!)
+          resolvedBaseUnitCost = Number(item.unitCostAtTime);
+        } else if (product) {
+          const boxCap = Number(product.boxCapacity) || 1;
+          const boxBuy = Number(product.boxPurchasePrice) || 0;
+          const unitCost = Number(product.purchasePrice) || 0;
+          const useBoxPrecision = boxCap > 1 && boxBuy > 0 && (unitCost <= 0 || Math.abs((boxBuy / boxCap) - unitCost) <= 2);
+          resolvedBaseUnitCost = useBoxPrecision ? (boxBuy / boxCap) : unitCost;
+        }
+
+        const itemCost = resolvedBaseUnitCost * totalUnits;
         totalPurchasePrice += itemCost;
 
         const itemRev = Number(item.subtotal) || (Number(item.price || 0) * Number(item.qty || 1));
+        const itemProfit = Math.round(itemRev - itemCost);
         if (sale.status !== 'VOID' && itemCost > itemRev + 1) {
-          lossItemNames.push(item.name || product.name);
+          lossItemNames.push(item.name || product?.name || 'Produk');
         }
+        return {
+          ...item,
+          resolvedBaseUnitCost,
+          itemCost: Math.round(itemCost),
+          itemProfit,
+          isHppSnapshotLocked: hasLockedSnap,
+          baseUnitLabel: product?.unit || item.tierUnit || 'Pcs',
+        };
       });
 
       const netSaleRevenue = Math.max(0, (Number(sale.total || sale.subtotal) || 0) - (Number(sale.tax) || 0));
@@ -347,6 +363,7 @@ const Reports: React.FC = () => {
 
       return {
         ...sale,
+        items: enrichedItems,
         customerName,
         customerPhone,
         profitMargin,
@@ -367,6 +384,39 @@ const Reports: React.FC = () => {
   const totalLossTx = useMemo(() => {
     return enrichedSales.filter(s => s.status !== 'VOID' && s.profitMargin < 0).length;
   }, [enrichedSales]);
+
+  // Sinkronkan modal Detail Transaksi jika data HPP nota diperbarui secara live
+  useEffect(() => {
+    if (!selectedSaleDetail) return;
+    const latest = enrichedSales.find((s) => s.id === selectedSaleDetail.id);
+    if (latest && latest !== selectedSaleDetail) {
+      setSelectedSaleDetail(latest);
+    }
+  }, [enrichedSales, selectedSaleDetail]);
+
+  const handleQuickEditHistoricalHpp = async (saleId: string, item: any) => {
+    const otpOk = await ensureAdminOtp({
+      scope: 'DATA_MUTATION',
+      actionLabel: `Koreksi HPP Historis Nota ${saleId} (${item.name})`,
+    });
+    if (!otpOk) return;
+    const curUnitCost = Math.round(Number(item.resolvedBaseUnitCost) || 0);
+    const unitLabel = item.baseUnitLabel || 'Satuan';
+    const raw = window.prompt(
+      `Koreksi Modal HPP Historis pada Nota ${saleId}\n` +
+      `Produk: ${item.name}\n` +
+      `(Hanya mengunci HPP pada nota lama ini — TIDAK mengubah HPP Master Stok hari ini)\n\n` +
+      `Masukkan Modal HPP per 1 ${unitLabel} saat transaksi ini terjadi (Rp):`,
+      String(curUnitCost)
+    );
+    if (raw === null) return;
+    const cleaned = Number(String(raw).replace(/[^\d.]/g, ''));
+    if (!Number.isFinite(cleaned) || cleaned <= 0) {
+      alert('Masukkan angka HPP lebih besar dari 0.');
+      return;
+    }
+    await updateSaleItemHpp(saleId, item.productId, cleaned);
+  };
 
   // Total transactions containing special prices and wholesale
   const totalSpecialPriceTx = useMemo(() => {
@@ -3199,12 +3249,12 @@ const Reports: React.FC = () => {
                   <div style={{ fontSize: '11px', color: '#16a34a', fontWeight: 700 }}>● Terverifikasi</div>
                 </div>
 
-                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                <div style={{ background: (selectedSaleDetail.profitMargin || 0) < 0 ? '#fef2f2' : '#f8fafc', padding: '12px', borderRadius: '12px', border: `1px solid ${(selectedSaleDetail.profitMargin || 0) < 0 ? '#fecaca' : '#e2e8f0'}` }}>
                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Estimasi Laba Transaksi</div>
-                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#16a34a', marginTop: '2px' }}>
-                    +{formatIDR(selectedSaleDetail.profitMargin || 0)}
+                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: (selectedSaleDetail.profitMargin || 0) < 0 ? '#dc2626' : '#16a34a', marginTop: '2px' }}>
+                    {formatSignedIDR(selectedSaleDetail.profitMargin || 0)}
                   </div>
-                  <div style={{ fontSize: '11px', color: '#059669', fontWeight: 700 }}>
+                  <div style={{ fontSize: '11px', color: (selectedSaleDetail.profitMargin || 0) < 0 ? '#b91c1c' : '#059669', fontWeight: 700 }}>
                     Margin {selectedSaleDetail.subtotal ? ((selectedSaleDetail.profitMargin / selectedSaleDetail.subtotal) * 100).toFixed(1) : 0}%
                   </div>
                 </div>
@@ -3228,6 +3278,7 @@ const Reports: React.FC = () => {
                         <th style={{ padding: '10px 14px' }}>Skema Harga</th>
                         <th style={{ padding: '10px 14px', textAlign: 'right' }}>Harga Normal</th>
                         <th style={{ padding: '10px 14px', textAlign: 'right' }}>Harga Dikenakan</th>
+                        <th style={{ padding: '10px 14px', textAlign: 'right' }}>Modal HPP &amp; Laba</th>
                         <th style={{ padding: '10px 14px', textAlign: 'right' }}>Subtotal</th>
                       </tr>
                     </thead>
@@ -3333,6 +3384,80 @@ const Reports: React.FC = () => {
                                   {diffPerUnit > 0 ? `Hemat ${formatIDR(diffPerUnit)}/unit` : `Markup +${formatIDR(Math.abs(diffPerUnit))}`}
                                 </div>
                               )}
+                            </td>
+
+                            {/* Modal HPP & Laba per Item + Koreksi Cepat */}
+                            <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                              {(() => {
+                                const lineCost = Math.round(Number(it.itemCost) || 0);
+                                const lineSub = Math.round(Number(it.subtotal || it.price * it.qty) || 0);
+                                const lineProf = lineSub - lineCost;
+                                const isItemLoss = lineProf < 0;
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                                    <div style={{ fontWeight: 800, fontSize: '12px', color: isItemLoss ? '#dc2626' : '#16a34a' }}>
+                                      {formatSignedIDR(lineProf)}
+                                    </div>
+                                    <div style={{ fontSize: '10.5px', color: '#64748b' }}>
+                                      Modal: {formatIDR(lineCost)}{' '}
+                                      <span
+                                        style={{
+                                          fontSize: '9.5px',
+                                          fontWeight: 700,
+                                          padding: '0 4px',
+                                          borderRadius: '4px',
+                                          background: it.isHppSnapshotLocked ? '#dcfce7' : '#f1f5f9',
+                                          color: it.isHppSnapshotLocked ? '#166534' : '#64748b',
+                                        }}
+                                        title={it.isHppSnapshotLocked ? 'HPP historis saat transaksi sudah terkunci' : 'Menggunakan HPP Master Stok saat ini (nota sebelum fitur snapshot)'}
+                                      >
+                                        {it.isHppSnapshotLocked ? '🔒 Terkunci' : 'Master'}
+                                      </span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '4px', marginTop: '3px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleQuickEditHistoricalHpp(selectedSaleDetail.id, it)}
+                                        style={{
+                                          border: isItemLoss ? '1px solid #fca5a5' : '1px solid #cbd5e1',
+                                          background: isItemLoss ? '#fef2f2' : '#ffffff',
+                                          color: isItemLoss ? '#b91c1c' : '#334155',
+                                          borderRadius: '5px',
+                                          padding: '2px 6px',
+                                          fontSize: '10px',
+                                          fontWeight: 800,
+                                          cursor: 'pointer',
+                                        }}
+                                        title="Koreksi HPP historis khusus di nota lama ini (tanpa mengubah HPP Master Stok hari ini)"
+                                      >
+                                        ✏️ Set HPP Nota
+                                      </button>
+                                      {isItemLoss && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedSaleDetail(null);
+                                            navigate(`/backoffice/stock?editSearch=${encodeURIComponent(it.name)}`);
+                                          }}
+                                          style={{
+                                            border: '1px solid #bfdbfe',
+                                            background: '#eff6ff',
+                                            color: '#1d4ed8',
+                                            borderRadius: '5px',
+                                            padding: '2px 6px',
+                                            fontSize: '10px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                          }}
+                                          title="Buka produk ini di Manajemen Stok untuk memeriksa HPP Master Stok"
+                                        >
+                                          📦 Stok
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })()}
                             </td>
 
                             {/* Subtotal */}
@@ -3600,7 +3725,7 @@ const Reports: React.FC = () => {
                             {formatIDR(effTotal)}
                           </div>
                           <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
-                            Modal (HPP): <strong>{formatIDR(Math.max(0, effTotal - (selectedSaleDetail.profitMargin || 0)))}</strong> • Laba: <strong style={{ color: '#16a34a' }}>+{formatIDR(selectedSaleDetail.profitMargin || 0)}</strong>
+                            Modal (HPP): <strong>{formatIDR(selectedSaleDetail.totalPurchasePrice ?? Math.max(0, effTotal - (selectedSaleDetail.profitMargin || 0)))}</strong> • Laba: <strong style={{ color: (selectedSaleDetail.profitMargin || 0) < 0 ? '#dc2626' : '#16a34a' }}>{formatSignedIDR(selectedSaleDetail.profitMargin || 0)}</strong>
                           </div>
                         </div>
                       </div>
@@ -3729,7 +3854,7 @@ const Reports: React.FC = () => {
                       <RotateCcw size={14} /> Retur Barang
                     </button>
 
-                    {(selectedSaleDetail.paymentStatus === 'PARTIAL' || selectedSaleDetail.paymentStatus === 'UNPAID' || (selectedSaleDetail.remainingAmount && selectedSaleDetail.remainingAmount > 0)) && (
+                    {Boolean(selectedSaleDetail.paymentStatus === 'PARTIAL' || selectedSaleDetail.paymentStatus === 'UNPAID' || (selectedSaleDetail.remainingAmount && selectedSaleDetail.remainingAmount > 0)) && (
                       <button
                         type="button"
                         onClick={() => {

@@ -469,11 +469,32 @@ function App() {
     setCustomPriceModalOpen(true);
   };
 
-  const handleSaveCustomPrice = () => {
+  const handleSaveCustomPrice = async () => {
     if (!editingCartItem) return;
     const newPrice = Math.max(0, parseInt(customPriceInput.replace(/\D/g, '') || '0', 10));
     const origPrice = editingCartItem.originalPrice != null ? editingCartItem.originalPrice : editingCartItem.price;
     const isDifferent = newPrice !== origPrice;
+
+    // PROTEKSI ANTI-HUMAN-ERROR KASIR: Cegah salah ketik harga khusus di bawah Modal HPP (wajib OTP Admin!)
+    const masterProd = storeProducts.find((p) => p.id === editingCartItem.id);
+    const baseUnitCost = Number(masterProd?.purchasePrice ?? editingCartItem.purchasePrice ?? 0);
+    const tierMult = Number(editingCartItem.tierMultiplier) || 1;
+    const minModalLinePrice = Math.round(baseUnitCost * tierMult);
+    if (minModalLinePrice > 0 && newPrice < minModalLinePrice) {
+      const proceed = window.confirm(
+        `⚠️ PERINGATAN HARGA DI BAWAH MODAL HPP!\n\n` +
+        `Produk: ${editingCartItem.name}\n` +
+        `Modal HPP: ${formatIDR(minModalLinePrice)}\n` +
+        `Harga yang Anda ketik: ${formatIDR(newPrice)} (Rugi -${formatIDR(minModalLinePrice - newPrice)}/unit)\n\n` +
+        `Periksa apakah Anda kurang mengetik angka nol! Jika tetap ingin memberikan harga di bawah HPP, wajib verifikasi Kode OTP Administrator.`
+      );
+      if (!proceed) return;
+      const otpOk = await ensureAdminOtp({
+        scope: 'DATA_MUTATION',
+        actionLabel: `Harga Khusus di Bawah HPP (${editingCartItem.name}: ${formatIDR(newPrice)} < Modal ${formatIDR(minModalLinePrice)})`,
+      });
+      if (!otpOk) return;
+    }
 
     setCart(prev => {
       // Jika user memilih untuk memisahkan 1 pcs (saat qty > 1)
@@ -4237,7 +4258,11 @@ function App() {
                       customPriceNote: item.customPriceNote || (item.isCustomPrice ? 'Harga Khusus' : ''),
                       tierType: item.tierType,
                       tierUnit: item.tierUnit,
-                      tierMultiplier: item.tierMultiplier || 1
+                      tierMultiplier: item.tierMultiplier || 1,
+                      unitCostAtTime: (() => {
+                        const mp = storeProducts.find((p) => p.id === item.id);
+                        return mp?.purchasePrice ? Number(mp.purchasePrice) : undefined;
+                      })()
                     }))
                   };
 

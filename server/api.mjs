@@ -1274,8 +1274,19 @@ app.post('/api/saas/transactions', async (req, res) => {
       if (!Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0) throw new ValidationError('Jumlah item harus lebih dari 0.');
     }
     const productIds = [...new Set(items.map(it => it.product_id))];
-    const validCount = await prisma.product.count({ where: { id: { in: productIds }, tenant_id: req.tenantId } });
-    if (validCount !== productIds.length) throw new ValidationError('Ada produk di keranjang yang tidak ditemukan. Muat ulang halaman lalu coba lagi.');
+    const dbProducts = await prisma.product.findMany({
+      where: { id: { in: productIds }, tenant_id: req.tenantId },
+      select: { id: true, purchase_price: true, box_purchase_price: true, box_capacity: true }
+    });
+    if (dbProducts.length !== productIds.length) throw new ValidationError('Ada produk di keranjang yang tidak ditemukan. Muat ulang halaman lalu coba lagi.');
+    const dbProdCostMap = new Map(dbProducts.map((p) => {
+      const bCap = Number(p.box_capacity) || 1;
+      const bBuy = Number(p.box_purchase_price) || 0;
+      const uCost = Number(p.purchase_price) || 0;
+      const useBox = bCap > 1 && bBuy > 0 && (uCost <= 0 || Math.abs((bBuy / bCap) - uCost) <= 2);
+      const effUnitCost = useBox ? Number((bBuy / bCap).toFixed(4)) : uCost;
+      return [p.id, effUnitCost];
+    }));
 
     // Status pembayaran (PAID, PARTIAL, UNPAID)
     const isTempo = payment_method === 'TEMPO' || payment_method === 'CICILAN';
@@ -1350,8 +1361,17 @@ app.post('/api/saas/transactions', async (req, res) => {
         }
 
         const stockDeduct = round3(item.stock_qty || (item.quantity * (Number(item.tier_multiplier || item.tierMultiplier) || 1)));
+        const snapUnitCost = item.unit_cost_at_time != null && Number(item.unit_cost_at_time) > 0
+          ? Number(item.unit_cost_at_time)
+          : (dbProdCostMap.get(item.product_id) || 0);
+        const rawCustomNote = String(item.custom_price_note || item.customPriceNote || (Boolean(item.is_custom_price || item.isCustomPrice) ? 'Harga Khusus' : ''))
+          .replace(/\s*\|?\s*\[HPP:[\d.]+\]/gi, '')
+          .trim();
+        const noteWithHpp = snapUnitCost > 0
+          ? (rawCustomNote ? `${rawCustomNote} | [HPP:${Number(snapUnitCost.toFixed(4))}]` : `[HPP:${Number(snapUnitCost.toFixed(4))}]`)
+          : (rawCustomNote || null);
 
-        // Record di Nota
+        // Record di Nota (beserta Snapshot HPP Historis [HPP:xxx] agar kenaikan HPP besok tidak mengubah laba nota hari ini!)
         await tx.transactionItem.create({
           data: {
             transaction_id: newTx.id,
@@ -1363,7 +1383,7 @@ app.post('/api/saas/transactions', async (req, res) => {
             variant_name: variantName || (item.tier_unit ? `[${item.tier_unit}]` : null),
             original_price: item.original_price != null ? Number(item.original_price) : (item.originalPrice != null ? Number(item.originalPrice) : item.price),
             is_custom_price: Boolean(item.is_custom_price || item.isCustomPrice),
-            custom_price_note: item.custom_price_note || item.customPriceNote || (Boolean(item.is_custom_price || item.isCustomPrice) ? 'Harga Khusus' : null),
+            custom_price_note: noteWithHpp,
             tier_type: item.tier_type || item.tierType || null,
             tier_unit: item.tier_unit || item.tierUnit || null,
             tier_multiplier: optNum(item.tier_multiplier || item.tierMultiplier) || 1
@@ -1545,6 +1565,13 @@ app.put('/api/saas/transactions/:id', async (req, res) => {
           }
         });
 
+        // Pertahankan snapshot [HPP:xxx] lama saat Edit Invoice bila item sudah ada sebelumnya
+        const oldHppByProd = new Map();
+        for (const oldIt of existingTx.items) {
+          const m = String(oldIt.custom_price_note || '').match(/\[HPP:([\d.]+)\]/i);
+          if (m) oldHppByProd.set(oldIt.product_id, Number(m[1]));
+        }
+
         // Hapus item lama dan masukkan item baru
         await tx.transactionItem.deleteMany({ where: { transaction_id: existingTx.id } });
         for (const item of items) {
@@ -1552,11 +1579,24 @@ app.put('/api/saas/transactions/:id', async (req, res) => {
           const vId = item.variant_id || item.variantId || null;
           const vName = item.variant_name || item.variantName || null;
           const qty = round3(item.quantity || item.qty);
-          const price = Number(item.price || item.price_at_time || 0);
+          const price = Number(itOrPrice(item));
+          function itOrPrice(x) { return x.price ?? x.price_at_time ?? 0; }
           const subtotal = Number(item.subtotal || price * qty);
           const origPrice = item.original_price != null ? Number(item.original_price) : (item.originalPrice != null ? Number(item.originalPrice) : price);
           const isSpecial = Boolean(item.is_custom_price || item.isCustomPrice);
-          const note = item.custom_price_note || item.customPriceNote || (isSpecial ? 'Harga Khusus' : null);
+          const cleanNote = String(item.custom_price_note || item.customPriceNote || (isSpecial ? 'Harga Khusus' : ''))
+            .replace(/\s*\|?\s*\[HPP:[\d.]+\]/gi, '')
+            .trim();
+          let hppSnap = item.unitCostAtTime != null && Number(item.unitCostAtTime) > 0
+            ? Number(item.unitCostAtTime)
+            : (oldHppByProd.get(pId) || 0);
+          if (!hppSnap) {
+            const pRow = await tx.product.findUnique({ where: { id: pId }, select: { purchase_price: true } });
+            hppSnap = Number(pRow?.purchase_price) || 0;
+          }
+          const note = hppSnap > 0
+            ? (cleanNote ? `${cleanNote} | [HPP:${Number(hppSnap.toFixed(4))}]` : `[HPP:${Number(hppSnap.toFixed(4))}]`)
+            : (cleanNote || null);
 
           await tx.transactionItem.create({
             data: {
@@ -1569,7 +1609,10 @@ app.put('/api/saas/transactions/:id', async (req, res) => {
               variant_name: vName,
               original_price: origPrice,
               is_custom_price: isSpecial,
-              custom_price_note: note
+              custom_price_note: note,
+              tier_type: item.tier_type || item.tierType || null,
+              tier_unit: item.tier_unit || item.tierUnit || null,
+              tier_multiplier: optNum(item.tier_multiplier || item.tierMultiplier) || 1
             }
           });
 
@@ -1625,6 +1668,55 @@ app.put('/api/saas/transactions/:id', async (req, res) => {
     notifyTenant(req.tenantId, 'customers');
 
     res.json(updatedTx);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Koreksi Snapshot HPP Historis pada Item Nota Lama (tanpa mengubah HPP Master Stok hari ini)
+app.patch('/api/saas/transactions/:id/item-hpp', async (req, res) => {
+  try {
+    const { product_id, item_id, unit_cost_at_time } = req.body || {};
+    const newUnitCost = Number(unit_cost_at_time);
+    if (!Number.isFinite(newUnitCost) || newUnitCost < 0) {
+      return res.status(400).json({ error: 'Nilai HPP historis tidak valid.' });
+    }
+
+    const txRow = await prisma.transaction.findFirst({
+      where: {
+        OR: [{ id: req.params.id }, { receipt_number: req.params.id }],
+        tenant_id: req.tenantId,
+      },
+      include: { items: true },
+    });
+    if (!txRow) return res.status(404).json({ error: 'Nota transaksi tidak ditemukan.' });
+
+    const matchedItems = txRow.items.filter((it) =>
+      (item_id && it.id === item_id) || (!item_id && product_id && it.product_id === product_id)
+    );
+    if (matchedItems.length === 0) {
+      return res.status(404).json({ error: 'Item produk pada nota ini tidak ditemukan.' });
+    }
+
+    await prisma.$transaction(
+      matchedItems.map((it) => {
+        const cleanNote = String(it.custom_price_note || '')
+          .replace(/\s*\|?\s*\[HPP:[\d.]+\]/gi, '')
+          .replace(/^\|\s*|\s*\|$/g, '')
+          .trim();
+        const nextNote = newUnitCost > 0
+          ? (cleanNote ? `${cleanNote} | [HPP:${Number(newUnitCost.toFixed(4))}]` : `[HPP:${Number(newUnitCost.toFixed(4))}]`)
+          : (cleanNote || null);
+        return prisma.transactionItem.update({
+          where: { id: it.id },
+          data: { custom_price_note: nextNote },
+        });
+      })
+    );
+
+    notifyTenant(req.tenantId, 'transactions');
+    notifyTenant(req.tenantId, 'sales');
+    res.json({ ok: true, updatedCount: matchedItems.length, unitCostAtTime: newUnitCost });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2144,6 +2236,10 @@ app.post('/api/saas/stock-transactions', async (req, res) => {
             const bCap = Number(l.product.box_capacity) || 1;
             if (bCap > 1 && Number(l.product.box_purchase_price) > 0) {
               productUpdate.box_purchase_price = Math.round(productUpdate.purchase_price * bCap);
+            }
+            // Jika user menyesuaikan Harga Jual Ecer baru langsung dari form PO saat modal naik
+            if (Number(l.item.sellingPrice) > 0 && Number(l.item.sellingPrice) !== Number(l.product.selling_price)) {
+              productUpdate.selling_price = Math.round(Number(l.item.sellingPrice));
             }
             // Produk dengan beberapa baris varian: stok awal baris berikutnya harus ikut yang terbaru
             l.product.stock = newQty;
