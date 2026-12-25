@@ -1305,6 +1305,7 @@ const StockManagement: React.FC = () => {
     const payload = {
       ...restockProduct,
       purchasePrice: newAveragePrice,
+      boxPurchasePrice: restockBoxCap > 1 ? Math.round(newAveragePrice * restockBoxCap) : undefined,
       // Harga jual tidak diubah otomatis
     };
     delete payload.stock;
@@ -1417,7 +1418,7 @@ const StockManagement: React.FC = () => {
       const bBuy = Number(p.boxPurchasePrice) || 0;
       const uBuy = Number(p.purchasePrice) || 0;
       const st = Number(p.stock) || 0;
-      if (bCap > 1 && bBuy > 0) {
+      if (bCap > 1 && bBuy > 0 && (uBuy <= 0 || Math.abs((bBuy / bCap) - uBuy) <= 2)) {
         return acc + ((st / bCap) * bBuy);
       }
       return acc + (st * uBuy);
@@ -1631,7 +1632,7 @@ const StockManagement: React.FC = () => {
       const bBuy = Number(p.boxPurchasePrice) || 0;
       const uBuy = Number(p.purchasePrice) || 0;
       const st = Number(p.stock) || 0;
-      if (bCap > 1 && bBuy > 0) {
+      if (bCap > 1 && bBuy > 0 && (uBuy <= 0 || Math.abs((bBuy / bCap) - uBuy) <= 2)) {
         return sum + ((st / bCap) * bBuy);
       }
       return sum + (st * uBuy);
@@ -4575,7 +4576,12 @@ const StockManagement: React.FC = () => {
                       onBlur={() => setIsEditingHpp(false)}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setPurchasePrice(val === '' ? '' : Number(val));
+                        const numVal = val === '' ? '' : Number(val);
+                        setPurchasePrice(numVal);
+                        const bCap = Number(boxCapacity) || 1;
+                        if (bCap > 1 && numVal !== '') {
+                          setBoxPurchasePrice(Math.round(Number(numVal) * bCap));
+                        }
                       }} 
                       className="ios-input-gray" 
                       style={{ textAlign: 'right', width: '130px', fontWeight: 700 }} 

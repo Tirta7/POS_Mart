@@ -175,11 +175,12 @@ const Reports: React.FC = () => {
   const [sortBy, setSortBy] = useState<'latest' | 'oldest'>('latest');
   const [specialPriceOnly, setSpecialPriceOnly] = useState(false);
   const [wholesaleOnly, setWholesaleOnly] = useState(false);
+  const [lossOnly, setLossOnly] = useState(false);
   const [visibleSalesLimit, setVisibleSalesLimit] = useState(120);
 
   useEffect(() => {
     setVisibleSalesLimit(120);
-  }, [searchQuery, startDate, endDate, paymentMethod, sortBy, specialPriceOnly, wholesaleOnly]);
+  }, [searchQuery, startDate, endDate, paymentMethod, sortBy, specialPriceOnly, wholesaleOnly, lossOnly]);
 
   // Detail Modal for Sales / Custom Price
   const [selectedSaleDetail, setSelectedSaleDetail] = useState<any | null>(null);
@@ -202,7 +203,17 @@ const Reports: React.FC = () => {
   // Export choice modal
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
-  const formatIDR = (n: number) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+  const formatIDR = (n: number) => {
+    const rounded = Math.round(Number(n) || 0);
+    return (rounded < 0 ? '-Rp ' : 'Rp ') + Math.abs(rounded).toLocaleString('id-ID');
+  };
+
+  const formatSignedIDR = (n: number) => {
+    const rounded = Math.round(Number(n) || 0);
+    if (rounded > 0) return '+Rp ' + rounded.toLocaleString('id-ID');
+    if (rounded < 0) return '-Rp ' + Math.abs(rounded).toLocaleString('id-ID');
+    return 'Rp 0';
+  };
 
   const requestEditInvoice = async (sale: SalesTransaction) => {
     const ok = await ensureAdminOtp({
@@ -280,6 +291,7 @@ const Reports: React.FC = () => {
       const customerPhone = sale.customerId ? customerPhoneMap.get(sale.customerId) || '' : '';
 
       let totalPurchasePrice = 0;
+      const lossItemNames: string[] = [];
       (sale.items || []).forEach(item => {
         const product = productMap.get(item.productId);
         if (!product) return;
@@ -288,10 +300,15 @@ const Reports: React.FC = () => {
         const unitCost = Number(product.purchasePrice) || 0;
         const multiplier = Number(item.tierMultiplier) || 1;
         const totalUnits = (Number(item.qty) || 1) * multiplier;
-        if (boxCap > 1 && boxBuy > 0) {
-          totalPurchasePrice += (totalUnits / boxCap) * boxBuy;
-        } else {
-          totalPurchasePrice += unitCost * totalUnits;
+        // Gunakan boxBuy/boxCap hanya bila masih sinkron dengan unitCost (presisi desimal faktur).
+        // Bila unitCost sudah diperbarui via Edit HPP / Restock / PO sehingga berbeda dari boxBuy lama, utamakan unitCost!
+        const useBoxPrecision = boxCap > 1 && boxBuy > 0 && (unitCost <= 0 || Math.abs((boxBuy / boxCap) - unitCost) <= 2);
+        const itemCost = useBoxPrecision ? (totalUnits / boxCap) * boxBuy : unitCost * totalUnits;
+        totalPurchasePrice += itemCost;
+
+        const itemRev = Number(item.subtotal) || (Number(item.price || 0) * Number(item.qty || 1));
+        if (sale.status !== 'VOID' && itemCost > itemRev + 1) {
+          lossItemNames.push(item.name || product.name);
         }
       });
 
@@ -340,10 +357,16 @@ const Reports: React.FC = () => {
         hasWholesale,
         wholesaleCount,
         totalWholesaleSavings,
-        totalWholesaleAmount
+        totalWholesaleAmount,
+        lossItemNames
       };
     });
   }, [sales, customers, products]);
+
+  // Total transactions containing negative profit (HPP > Harga Jual)
+  const totalLossTx = useMemo(() => {
+    return enrichedSales.filter(s => s.status !== 'VOID' && s.profitMargin < 0).length;
+  }, [enrichedSales]);
 
   // Total transactions containing special prices and wholesale
   const totalSpecialPriceTx = useMemo(() => {
@@ -394,6 +417,10 @@ const Reports: React.FC = () => {
       result = result.filter(sale => sale.hasWholesale);
     }
 
+    if (lossOnly) {
+      result = result.filter(sale => sale.status !== 'VOID' && sale.profitMargin < 0);
+    }
+
     if (salesStatusFilter === 'PAID') {
       result = result.filter(sale => sale.paymentStatus === 'PAID' && sale.status !== 'VOID');
     } else if (salesStatusFilter === 'TEMPO') {
@@ -411,7 +438,7 @@ const Reports: React.FC = () => {
     });
 
     return result;
-  }, [enrichedSales, searchQuery, startDate, endDate, paymentMethod, specialPriceOnly, wholesaleOnly, salesStatusFilter, sortBy]);
+  }, [enrichedSales, searchQuery, startDate, endDate, paymentMethod, specialPriceOnly, wholesaleOnly, lossOnly, salesStatusFilter, sortBy]);
 
   // Piutang Pelanggan / Grosir (Tempo & Cicilan)
   const totalCustomerReceivables = useMemo(() => {
@@ -425,19 +452,38 @@ const Reports: React.FC = () => {
     return enrichedSales.filter(s => (s.paymentStatus === 'PARTIAL' || s.paymentStatus === 'UNPAID') && s.status !== 'VOID').length;
   }, [enrichedSales]);
 
-  // Summaries (terkoneksi langsung dengan Pengeluaran Operasional & mengabaikan nota VOID)
-  const nonVoidEnrichedSales = useMemo(() => enrichedSales.filter(s => s.status !== 'VOID'), [enrichedSales]);
-  const totalRevenue = nonVoidEnrichedSales.reduce((sum, sale) => sum + (sale.total || sale.subtotal || 0), 0);
-  const totalTransactions = nonVoidEnrichedSales.length;
-  const totalProfit = nonVoidEnrichedSales.reduce((sum, sale) => sum + sale.profitMargin, 0);
-  const totalSubtotal = nonVoidEnrichedSales.reduce((sum, sale) => sum + (sale.subtotal || sale.total || 0), 0);
+  // Summaries mengikuti filter PERIODE & pencarian aktif agar Kartu KPI atas 100% sinkron dengan Ringkasan Sesi bawah
+  const activePeriodSales = useMemo(() => filteredSales.filter(s => s.status !== 'VOID'), [filteredSales]);
+  const totalRevenue = activePeriodSales.reduce((sum, sale) => sum + (sale.total || sale.subtotal || 0), 0);
+  const totalTransactions = activePeriodSales.length;
+  const totalProfit = activePeriodSales.reduce((sum, sale) => sum + sale.profitMargin, 0);
+  const totalSubtotal = activePeriodSales.reduce((sum, sale) => sum + (sale.subtotal || sale.total || 0), 0);
   const avgPerNota = totalTransactions ? Math.round(totalRevenue / totalTransactions) : 0;
   const totalAllExpenses = useMemo(
-    () => expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
-    [expenses]
+    () =>
+      expenses
+        .filter((e) => {
+          const d = (e.date || '').slice(0, 10);
+          if (startDate && d < startDate) return false;
+          if (endDate && d > endDate) return false;
+          return true;
+        })
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
+    [expenses, startDate, endDate]
   );
   const netProfitAfterExpenses = totalProfit - totalAllExpenses;
   const marginPct = totalSubtotal > 0 ? (netProfitAfterExpenses / totalSubtotal) * 100 : 0;
+
+  const date7Str = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return toLocalDateStr(d);
+  }, []);
+  const date30Str = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return toLocalDateStr(d);
+  }, []);
 
   // Helper resolusi nama rekening / kas tujuan dari tag [ACC:id] atau default akun berdasarkan metode bayar
   const resolveSaleAccountLabel = (sale: any): string => {
@@ -465,7 +511,7 @@ const Reports: React.FC = () => {
   const filteredTotals = useMemo(() => {
     const rev = filteredSales.reduce((sum, s) => sum + (s.status === 'VOID' ? 0 : (s.total || s.subtotal || 0)), 0);
     const prof = filteredSales.reduce((sum, s) => sum + (s.status === 'VOID' ? 0 : s.profitMargin), 0);
-    const totalCost = Math.max(0, rev - prof);
+    const totalCost = Math.round(filteredSales.reduce((sum, s) => sum + (s.status === 'VOID' ? 0 : (s.totalPurchasePrice || 0)), 0));
     let totalTenderedCash = 0;
     let totalChangeCash = 0;
     let cashCount = 0;
@@ -732,7 +778,7 @@ const Reports: React.FC = () => {
                 </>
               ) : (
                 <>
-                  Margin Bersih: <strong style={{ color: '#16a34a' }}>{marginPct.toFixed(1)}%</strong>
+                  Margin Bersih: <strong style={{ color: marginPct >= 0 ? '#16a34a' : '#dc2626' }}>{marginPct.toFixed(1)}%</strong>
                 </>
               )}
             </span>
@@ -1122,7 +1168,9 @@ const Reports: React.FC = () => {
                     onClick={() => setPresetRange('7D')}
                     style={{
                       border: 'none', padding: '4px 10px', borderRadius: '6px', fontSize: '11.5px',
-                      fontWeight: 600, cursor: 'pointer', background: 'transparent', color: '#64748b'
+                      fontWeight: startDate === date7Str && endDate === todayStr ? 800 : 600, cursor: 'pointer',
+                      background: startDate === date7Str && endDate === todayStr ? '#ffffff' : 'transparent',
+                      color: startDate === date7Str && endDate === todayStr ? '#dc2626' : '#64748b'
                     }}
                   >
                     7 Hari
@@ -1132,7 +1180,9 @@ const Reports: React.FC = () => {
                     onClick={() => setPresetRange('30D')}
                     style={{
                       border: 'none', padding: '4px 10px', borderRadius: '6px', fontSize: '11.5px',
-                      fontWeight: 600, cursor: 'pointer', background: 'transparent', color: '#64748b'
+                      fontWeight: startDate === date30Str && endDate === todayStr ? 800 : 600, cursor: 'pointer',
+                      background: startDate === date30Str && endDate === todayStr ? '#ffffff' : 'transparent',
+                      color: startDate === date30Str && endDate === todayStr ? '#dc2626' : '#64748b'
                     }}
                   >
                     30 Hari
@@ -1187,6 +1237,31 @@ const Reports: React.FC = () => {
                 <Tag size={13} color={specialPriceOnly ? '#b45309' : '#64748b'} />
                 <span>Special Price ({totalSpecialPriceTx})</span>
               </button>
+
+              {totalLossTx > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLossOnly(!lossOnly)}
+                  style={{
+                    border: lossOnly ? '1.5px solid #dc2626' : '1px solid #fca5a5',
+                    borderRadius: '8px',
+                    height: '34px',
+                    padding: '0 11px',
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    background: lossOnly ? '#dc2626' : '#fef2f2',
+                    color: lossOnly ? '#ffffff' : '#b91c1c',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    cursor: 'pointer',
+                  }}
+                  title="Tampilkan nota yang HPP/Modal produknya tertulis lebih tinggi dari Harga Jual"
+                >
+                  <AlertTriangle size={13} />
+                  <span>Cek HPP / Minus ({totalLossTx})</span>
+                </button>
+              )}
 
               {/* Wholesale Filter Button */}
               <button
@@ -1526,19 +1601,41 @@ const Reports: React.FC = () => {
                           {/* Laba Bersih & Modal (HPP) */}
                           <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                             {(() => {
-                              const effTot = sale.total || sale.subtotal || 0;
-                              const hppCost = Math.max(0, effTot - (sale.profitMargin || 0));
+                              const profVal = Math.round(sale.profitMargin || 0);
+                              const isLoss = profVal < 0;
+                              const hppCost = Math.round(sale.totalPurchasePrice ?? Math.max(0, (sale.total || sale.subtotal || 0) - profVal));
                               return (
                                 <>
-                                  <div style={{ fontWeight: 900, fontSize: '13px', color: '#16a34a' }}>
-                                    +{formatIDR(sale.profitMargin || 0)}
+                                  <div style={{ fontWeight: 900, fontSize: '13px', color: isLoss ? '#dc2626' : '#16a34a' }}>
+                                    {formatSignedIDR(profVal)}
                                   </div>
-                                  <div style={{ fontSize: '10px', color: '#059669', fontWeight: 700 }}>
+                                  <div style={{ fontSize: '10px', color: isLoss ? '#b91c1c' : '#059669', fontWeight: 700 }}>
                                     Margin {marginPercent.toFixed(1)}%
                                   </div>
                                   <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
                                     Modal: {formatIDR(hppCost)}
                                   </div>
+                                  {isLoss && (sale as any).lossItemNames?.length > 0 && (
+                                    <div
+                                      style={{
+                                        marginTop: '3px',
+                                        fontSize: '9.5px',
+                                        fontWeight: 800,
+                                        color: '#b91c1c',
+                                        background: '#fef2f2',
+                                        border: '1px solid #fecaca',
+                                        borderRadius: '4px',
+                                        padding: '1px 5px',
+                                        maxWidth: '150px',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        marginLeft: 'auto',
+                                      }}
+                                      title={`HPP produk lebih besar dari Harga Jual: ${(sale as any).lossItemNames.join(', ')}`}
+                                    >
+                                      ⚠️ Cek HPP: {(sale as any).lossItemNames[0]}
+                                    </div>
+                                  )}
                                 </>
                               );
                             })()}
@@ -1716,7 +1813,7 @@ const Reports: React.FC = () => {
                     <span style={{ fontWeight: 800, color: '#0f172a' }}>Ringkasan Sesi:</span>
                     <span>Total Omzet: <strong style={{ color: '#0f172a' }}>{formatIDR(filteredTotals.rev)}</strong></span>
                     <span>Total Modal (HPP): <strong style={{ color: '#475569' }}>{formatIDR(filteredTotals.totalCost)}</strong></span>
-                    <span>Total Laba: <strong style={{ color: '#16a34a' }}>+{formatIDR(filteredTotals.prof)}</strong></span>
+                    <span>Total Laba: <strong style={{ color: filteredTotals.prof >= 0 ? '#16a34a' : '#dc2626' }}>{formatSignedIDR(filteredTotals.prof)}</strong></span>
                     {filteredTotals.cashCount > 0 && (
                       <>
                         <span style={{ color: '#cbd5e1' }}>|</span>
@@ -2123,7 +2220,7 @@ const Reports: React.FC = () => {
                       }}>
                         <div>
                           <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>
-                            {sale.paymentMethod || 'TUNAI'} • Margin: <strong style={{ color: '#16a34a' }}>{pct.toFixed(1)}% (+{formatIDR(sale.profitMargin)})</strong>
+                            {sale.paymentMethod || 'TUNAI'} • Margin: <strong style={{ color: sale.profitMargin >= 0 ? '#16a34a' : '#dc2626' }}>{pct.toFixed(1)}% ({formatSignedIDR(sale.profitMargin)})</strong>
                           </div>
                           <div style={{ fontSize: '16px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
                             {formatIDR(sale.total || sale.subtotal)}

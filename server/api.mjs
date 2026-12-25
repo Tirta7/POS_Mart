@@ -2141,6 +2141,10 @@ app.post('/api/saas/stock-transactions', async (req, res) => {
             const newQty = oldQty + Math.abs(l.qty);
             const rawAvg = ((oldQty * (l.product.purchase_price || 0)) + (Math.abs(l.qty) * l.price)) / newQty;
             productUpdate.purchase_price = newQty > 0 ? Number(rawAvg.toFixed(4)) : l.price;
+            const bCap = Number(l.product.box_capacity) || 1;
+            if (bCap > 1 && Number(l.product.box_purchase_price) > 0) {
+              productUpdate.box_purchase_price = Math.round(productUpdate.purchase_price * bCap);
+            }
             // Produk dengan beberapa baris varian: stok awal baris berikutnya harus ikut yang terbaru
             l.product.stock = newQty;
             l.product.purchase_price = productUpdate.purchase_price;
